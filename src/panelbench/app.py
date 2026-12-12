@@ -89,6 +89,30 @@ def _discover_configs(config_dir: Path, config_filter: str | None = None) -> dic
     return configs
 
 
+def _config_serials(config_dir: Path) -> set[str] | None:
+    """The serial every config in *config_dir* names, or None if one cannot be read.
+
+    Every config, not only those this instance runs: another instance sharing the
+    folder runs the rest. None rather than a partial set, so a config that fails to
+    parse for a while does not cost its panel the port it is known by.
+    """
+    serials: set[str] = set()
+    for pattern in ("*.yaml", "*.yml"):
+        for path in sorted(config_dir.glob(pattern)):
+            try:
+                raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+                _LOGGER.info("Keeping every panel's ports: %s cannot be read: %s", path.name, exc)
+                return None
+            panel_config = raw.get("panel_config") if isinstance(raw, dict) else None
+            serial = panel_config.get("serial_number") if isinstance(panel_config, dict) else None
+            if not isinstance(serial, str) or not serial:
+                _LOGGER.info("Keeping every panel's ports: %s names no serial", path.name)
+                return None
+            serials.add(serial)
+    return serials
+
+
 class SimulatorApp:
     """Orchestrates multiple simulated panels from a config directory.
 
@@ -804,6 +828,11 @@ class SimulatorApp:
         # 5. Each panel owns its own emitter+publisher (MQTT connection),
         # so the app no longer holds a top-level MQTT client.  Just start
         # all panels and run the reload watcher.
+        # 5b. A panel whose config is gone gives its ports back.
+        serials = _config_serials(self._config_dir)
+        if serials is not None:
+            await asyncio.to_thread(self._ports.forget_all_but, serials)
+
         self._running = True
         try:
             # 6. Initial config scan — start all panels

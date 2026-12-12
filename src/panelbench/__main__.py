@@ -148,9 +148,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--base-http-port",
         type=int,
         default=int(os.environ.get("HTTP_PORT", str(DEFAULT_BASE_HTTP_PORT))),
-        help="Base port for per-panel bootstrap HTTP servers. A panel never run "
-        "before gets the lowest free port from here, and keeps it across restarts "
-        "while it is free (recorded in .panel_ports.json in the config directory).",
+        help="Base port for per-panel bootstrap HTTP servers. A panel gets the lowest "
+        "free port from here, and keeps it across restarts while it is free and this "
+        "base is unchanged (recorded in .panel_ports.json in the config directory).",
     )
     parser.add_argument(
         "--http-port",

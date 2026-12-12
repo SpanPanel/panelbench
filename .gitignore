@@ -24,6 +24,8 @@ venv/
 .migrating.*
 # Each panel's ports, recorded by serial beside the configs (src/panelbench/panel_ports.py)
 .panel_ports.json
+.panel_ports.json.*
+.panel_ports.lock
 configs/rates/rates_cache.yaml
 
 # Roadmap and planning docs (not published yet)

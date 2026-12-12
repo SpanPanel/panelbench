@@ -275,7 +275,8 @@ class TestPanelKeepsItsPorts:
     ) -> None:
         # Not the base port, which a panel never seen would get.
         (tmp_path / PORTS_FILENAME).write_text(
-            json.dumps({"http_ports": {"SIM-FW-0001": 8123}}), encoding="utf-8"
+            json.dumps({"http_ports": {"SIM-FW-0001": {"base": 8081, "port": 8123}}}),
+            encoding="utf-8",
         )
 
         panel, server_cls, advertiser = await _started(tmp_path, amqtt_broker, "")

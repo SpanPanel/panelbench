@@ -139,7 +139,7 @@ System, light, or dark theme via the header selector.
 | `log_level` | `INFO` | Logging verbosity |
 | `advertise_address` | (auto-detected) | IP to advertise via mDNS (leave blank for auto) |
 | `dashboard_enabled` | `true` | Enable the web dashboard |
-| `base_http_port` | `8081` | Base port for per-panel HTTP servers. A panel the app has not run before gets the lowest free port from here, and keeps it across restarts. Each panel also serves the same API over TLS 1000 ports above its HTTP one |
+| `base_http_port` | `8081` | Base port for per-panel HTTP servers. A panel gets the lowest free port from here, and keeps it across restarts. Changing this moves every panel to a port from the new base as it next starts, and the log names each move. Each panel also serves the same API over TLS 1000 ports above its HTTP one |
 
 ## Firmware version
 

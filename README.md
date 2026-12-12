@@ -62,8 +62,9 @@ from **v2.3.0**.
 The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Its configs, clones included, live in the app's own
 config folder, which is part of the app's backup and is removed if the app is uninstalled. Each panel runs on its own pair of ports: a bootstrap
 HTTP port (starting from `base_http_port`, default 8081) and a TLS port 1000 above it (9081), serving the same API. A panel keeps its ports across restarts,
-recorded by serial in `.panel_ports.json` in the config folder, and moves only when something else holds them, which the log reports. The dashboard shows both
-next to each running panel's serial number, and each panel's mDNS announcement publishes both, so a panel added from a discovery notification needs neither.
+recorded by serial in `.panel_ports.json` in the config folder, and moves only when something else holds them or `base_http_port` changes, which the log
+reports. The dashboard shows both next to each running panel's serial number, and each panel's mDNS announcement publishes both, so a panel added from a
+discovery notification needs neither.
 
 The pair mirrors hardware, and the integration needs both: it fetches the panel's CA over the plaintext port — it has nothing to trust yet at that point — and
 then refuses to pin it unless it validates the certificate served on the TLS port.
