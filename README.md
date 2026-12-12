@@ -50,7 +50,8 @@ Click a simulator configuration to view it. Templates are read-only. A running s
 PanelBench installs as a Home Assistant app from this repository. Images are published for `amd64` and `aarch64`, and the app is not distributed through HACS.
 It requires the `span-panel` integration **v2.1.2 or later**, which reads the SPAN firmware release 202639 the two tracked templates publish. The
 [reference panels](#templates), and `ref_MLO_48_TANDEMS.yaml`, which is built from one, need **v2.2.0 or later**; its tandem-quad is drawn and judged correctly
-from **v2.3.0**.
+from **v2.3.0**. It needs Supervisor **2026.07.1 or later**, the first to know an app's own config folder. An older Supervisor cannot read the app,
+so it drops out of the store, and an installed copy keeps running its earlier release but is offered no update until the Supervisor updates.
 
 1. Go to **Settings > Apps** > **App Store** > three-dot menu > **Repositories**
 2. Add `https://github.com/SpanPanel/panelbench`
@@ -60,7 +61,8 @@ from **v2.3.0**.
 6. Open the web dashboard via **Open Web UI** to configure panels
 
 The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Its configs, clones included, live in the app's own
-config folder, which is part of the app's backup and is removed if the app is uninstalled. Each panel runs on its own pair of ports: a bootstrap
+config folder (`app_configs/<repository id>_panelbench` on the host, `/config` in the app), which is part of the app's backup. Uninstalling the app removes
+it only if you choose to delete the app's data too. Each panel runs on its own pair of ports: a bootstrap
 HTTP port (starting from `base_http_port`, default 8081) and a TLS port 1000 above it (9081), serving the same API. A panel keeps its ports across restarts,
 recorded by serial in `.panel_ports.json` in the config folder, and moves only when something else holds them or `base_http_port` changes, which the log
 reports. The dashboard shows both next to each running panel's serial number, and each panel's mDNS announcement publishes both, so a panel added from a
