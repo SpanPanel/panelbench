@@ -90,50 +90,84 @@ mkdir -p "${CONFIG_DIR}"
 # overwritten and nothing is deleted: the old folder is mounted read-only, and
 # stays as it was for the user to remove.
 #
-# It runs only while the app's folder holds no config of the user's, so a folder
-# already in use is never mixed with the old one, and at most once: the marker is
-# written whatever the outcome, so a config deleted after the copy is never
-# brought back. A file that fails to copy is reported and skipped rather than
-# stopping the app, since the original is still there to copy by hand.
+# It starts only while the app's folder holds no config of the user's, so a folder
+# already in use is never mixed with the old one, and it finishes once: the done
+# marker is what every later start reads, so a config deleted after the copy is
+# never brought back.
+#
+# A start can be cut off mid-copy -- power lost, the app stopped -- and a history
+# database can be large. So the in-progress marker is written before anything is
+# copied, and while it is there a start resumes rather than judging the folder by
+# what it already holds. Each entry is copied under a temporary name and renamed
+# into place, so a name the app reads only ever holds a whole copy; a temporary
+# left by a cut-off start is removed when the next one resumes. An entry that fails
+# to copy is reported and the start goes on, since the original is still there,
+# and the next start tries it again: the done marker is written only once every
+# entry has landed.
 migrate_configs() {
-    local old_dir="$1" new_dir="$2" marker src name
-    marker="${new_dir}/.config_migration_done"
-    if [ -e "${marker}" ]; then
+    local old_dir="$1" new_dir="$2" done_marker in_progress src name temporary failed=0
+    done_marker="${new_dir}/.config_migration_done"
+    in_progress="${new_dir}/.config_migration_in_progress"
+    if [ -e "${done_marker}" ]; then
         return 0
     fi
 
-    for src in "${new_dir}"/*.yaml "${new_dir}"/*.yml; do
-        [ -f "${src}" ] || continue
-        name="$(basename "${src}")"
-        if [[ "${name}" != ref_* ]]; then
-            echo "Config migration: ${new_dir} already holds configs, so nothing is copied from ${old_dir}"
-            echo "not copied from ${old_dir}: ${new_dir} already held configs" > "${marker}"
+    if [ -e "${in_progress}" ]; then
+        echo "Config migration: resuming a copy from ${old_dir} that an earlier start did not finish"
+        for temporary in "${new_dir}"/.migrating.*; do
+            [ -e "${temporary}" ] || continue
+            rm -rf "${temporary}"
+            echo "Config migration: removed $(basename "${temporary}"), a copy an earlier start did not finish"
+        done
+    else
+        for src in "${new_dir}"/*.yaml "${new_dir}"/*.yml; do
+            [ -f "${src}" ] || continue
+            name="$(basename "${src}")"
+            if [[ "${name}" != ref_* ]]; then
+                echo "Config migration: ${new_dir} already holds configs, so nothing is copied from ${old_dir}"
+                echo "not copied from ${old_dir}: ${new_dir} already held configs" > "${done_marker}"
+                return 0
+            fi
+        done
+        if [ ! -d "${old_dir}" ]; then
+            echo "nothing to copy: ${old_dir} did not exist" > "${done_marker}"
             return 0
         fi
-    done
-
-    if [ ! -d "${old_dir}" ]; then
-        echo "nothing to copy: ${old_dir} did not exist" > "${marker}"
-        return 0
+        echo "copying from ${old_dir}" > "${in_progress}"
+        echo "Config migration: copying an earlier release's configs from ${old_dir} into the app's own config folder, ${new_dir}"
     fi
 
-    echo "Config migration: copying an earlier release's configs from ${old_dir} into the app's own config folder, ${new_dir}"
-    for src in "${old_dir}"/* "${old_dir}"/.[!.]* "${old_dir}"/..?*; do
-        [ -e "${src}" ] || continue
-        name="$(basename "${src}")"
-        if [[ "${name}" == ref_* ]]; then
-            continue
-        fi
-        if [ -e "${new_dir}/${name}" ]; then
-            echo "Config migration: kept the existing ${name} rather than the copy in ${old_dir}"
-        elif cp -Rp "${src}" "${new_dir}/${name}"; then
-            echo "Config migration: copied ${name} from ${old_dir}"
-        else
-            echo "WARNING: Config migration: could not copy ${name} from ${old_dir}; the original is still there"
-        fi
-    done
-    echo "Config migration: ${old_dir} is left as it was; remove it once the copies are confirmed"
-    echo "copied from ${old_dir}" > "${marker}"
+    if [ ! -d "${old_dir}" ]; then
+        echo "WARNING: Config migration: ${old_dir} is gone, so nothing more can be copied from it"
+    else
+        for src in "${old_dir}"/* "${old_dir}"/.[!.]* "${old_dir}"/..?*; do
+            [ -e "${src}" ] || continue
+            name="$(basename "${src}")"
+            if [[ "${name}" == ref_* ]]; then
+                continue
+            fi
+            if [ -e "${new_dir}/${name}" ]; then
+                echo "Config migration: ${name} is already in ${new_dir}, so it is left as it is"
+                continue
+            fi
+            temporary="${new_dir}/.migrating.${name}"
+            if cp -Rp "${src}" "${temporary}" && mv "${temporary}" "${new_dir}/${name}"; then
+                echo "Config migration: copied ${name} from ${old_dir}"
+            else
+                rm -rf "${temporary}"
+                failed=$((failed + 1))
+                echo "WARNING: Config migration: could not copy ${name} from ${old_dir}; the original is still there, and the next start tries again"
+            fi
+        done
+    fi
+
+    if [ "${failed}" -ne 0 ]; then
+        echo "WARNING: Config migration: ${failed} of the entries in ${old_dir} are not copied yet; the next start tries them again"
+        return 0
+    fi
+    echo "copied from ${old_dir}" > "${done_marker}"
+    rm -f "${in_progress}"
+    echo "Config migration: done; ${old_dir} is left as it was, for you to remove once the copies are confirmed"
 }
 
 migrate_configs "${PREVIOUS_CONFIG_DIR}" "${CONFIG_DIR}"

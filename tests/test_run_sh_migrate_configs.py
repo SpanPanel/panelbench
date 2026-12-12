@@ -8,40 +8,52 @@ Earlier releases kept configs in Home Assistant's config folder, at
 ``/homeassistant/panelbench``. Its own folder, ``/config``, starts empty, so the
 first start copies the user's files across: never a ``ref_*`` template, which the
 release lays down itself, never over a file already there, never deleting the
-original, and at most once.
+original, and at most once. A start cut off mid-copy is resumed by the next, and a
+name the app reads never holds part of a copy.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _RUN_SH = Path(__file__).parent.parent / "panelbench" / "run.sh"
 _CONFIG_YAML = _RUN_SH.with_name("config.yaml")
 _MARKER = ".config_migration_done"
+_IN_PROGRESS = ".config_migration_in_progress"
 
 _CLONE = "panel_config:\n  serial_number: sim-clone-1\n"
 _TEMPLATE = "panel_config:\n  serial_number: sim-ref-1\n"
 
 
-def _migrate(old_dir: Path, new_dir: Path) -> str:
-    """Run run.sh's ``migrate_configs`` from *old_dir* into *new_dir* and return its log."""
+def _run(
+    old_dir: Path, new_dir: Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run run.sh's ``migrate_configs`` from *old_dir* into *new_dir*."""
     source = _RUN_SH.read_text()
     match = re.search(r"^migrate_configs\(\) \{.*?^\}", source, re.MULTILINE | re.DOTALL)
     assert match, "run.sh no longer defines migrate_configs()"
 
     # Mirrors run.sh: the same `set` flags, then the function and its call.
     script = f'set -euo pipefail\n{match.group(0)}\nmigrate_configs "$1" "$2"\n'
-    result = subprocess.run(
+    return subprocess.run(
         ["bash", "-c", script, "run.sh", str(old_dir), str(new_dir)],
         capture_output=True,
         text=True,
-        env={"PATH": "/usr/bin:/bin"},
-        check=True,
+        env=env or {"PATH": "/usr/bin:/bin"},
+        check=False,
     )
+
+
+def _migrate(old_dir: Path, new_dir: Path) -> str:
+    """``_run``, which must succeed; answers its log."""
+    result = _run(old_dir, new_dir)
+    assert result.returncode == 0, result.stderr
     return result.stdout
 
 
@@ -125,14 +137,16 @@ def test_a_file_already_in_the_new_folder_is_never_overwritten(tmp_path: Path) -
 
     assert (new_dir / ".last_config").read_text() == "ref_MAIN_40.yaml"
     assert (new_dir / "MAIN_32_TANDEMS.yaml").read_text() == _CLONE
-    assert "kept the existing .last_config" in log
+    assert f".last_config is already in {new_dir}, so it is left as it is" in log
 
 
-def test_a_file_that_cannot_be_copied_is_reported_and_the_rest_still_move(
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_file_that_cannot_be_copied_is_reported_and_tried_again_next_start(
     tmp_path: Path,
 ) -> None:
-    """The original is still there to copy by hand, so one bad file must not stop
-    the app from starting, under ``set -e``, or the others from moving."""
+    """One bad file must not stop the app from starting, under ``set -e``, or the
+    others from moving. It leaves no part-copy under its name, and since it has not
+    landed, the copy is not done: the next start tries it again."""
     old_dir, new_dir = _dirs(tmp_path)
     unreadable = old_dir / "A_UNREADABLE.yaml"
     unreadable.write_text(_CLONE)
@@ -142,8 +156,69 @@ def test_a_file_that_cannot_be_copied_is_reported_and_the_rest_still_move(
     log = _migrate(old_dir, new_dir)
 
     assert "WARNING: Config migration: could not copy A_UNREADABLE.yaml" in log
+    assert "1 of the entries" in log
     assert (new_dir / "MAIN_32_TANDEMS.yaml").read_text() == _CLONE
+    assert sorted(p.name for p in new_dir.iterdir()) == [_IN_PROGRESS, "MAIN_32_TANDEMS.yaml"]
+
+    unreadable.chmod(0o644)
+    log = _migrate(old_dir, new_dir)
+
+    assert "resuming" in log
+    assert f"Config migration: copied A_UNREADABLE.yaml from {old_dir}" in log
+    assert (new_dir / "A_UNREADABLE.yaml").read_text() == _CLONE
     assert (new_dir / _MARKER).exists()
+    assert not (new_dir / _IN_PROGRESS).exists()
+
+
+def test_a_start_cut_off_mid_copy_is_resumed_and_its_partial_copy_never_used(
+    tmp_path: Path,
+) -> None:
+    """The reviewer's case: the app is killed while a history database copies. The
+    database must never sit under its own name half-written, the next start must
+    not take the clone that did land for a folder already in use, and every file
+    must arrive."""
+    old_dir, new_dir = _dirs(tmp_path)
+    history = b"SQLite format 3\x00" + bytes(4096)
+    (old_dir / "A clone.yaml").write_text(_CLONE)
+    (old_dir / "A clone_history.db").write_bytes(history)
+    (old_dir / "B.yaml").write_text(_CLONE)
+
+    # A `cp` that copies the first entry, then writes one byte of the second and
+    # kills the shell running the copy, as a power cut would.
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    count = tmp_path / "cp-calls"
+    stub = stubs / "cp"
+    stub.write_text(
+        "#!/bin/bash\n"
+        f'n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{count}"\n'
+        'if [ "$n" -ge 2 ]; then printf x > "${@: -1}"; kill -KILL "$PPID"; exit 1; fi\n'
+        'exec /bin/cp "$@"\n'
+    )
+    stub.chmod(0o755)
+
+    cut_off = _run(old_dir, new_dir, env={"PATH": f"{stubs}:/usr/bin:/bin"})
+
+    assert cut_off.returncode != 0
+    assert (new_dir / "A clone.yaml").read_text() == _CLONE
+    assert not (new_dir / "A clone_history.db").exists()
+    assert (new_dir / ".migrating.A clone_history.db").read_bytes() == b"x"
+    assert (new_dir / _IN_PROGRESS).exists()
+    assert not (new_dir / _MARKER).exists()
+
+    log = _migrate(old_dir, new_dir)
+
+    assert "already holds configs" not in log
+    assert "removed .migrating.A clone_history.db" in log
+    assert (new_dir / "A clone_history.db").read_bytes() == history
+    assert (new_dir / "B.yaml").read_text() == _CLONE
+    assert (new_dir / "A clone.yaml").read_text() == _CLONE
+    assert sorted(p.name for p in new_dir.iterdir()) == [
+        _MARKER,
+        "A clone.yaml",
+        "A clone_history.db",
+        "B.yaml",
+    ]
 
 
 def test_it_runs_at_most_once(tmp_path: Path) -> None:
@@ -153,6 +228,7 @@ def test_it_runs_at_most_once(tmp_path: Path) -> None:
 
     _migrate(old_dir, new_dir)
     assert (new_dir / _MARKER).exists()
+    assert not (new_dir / _IN_PROGRESS).exists()
     (new_dir / "MAIN_32_TANDEMS.yaml").unlink()
 
     log = _migrate(old_dir, new_dir)
