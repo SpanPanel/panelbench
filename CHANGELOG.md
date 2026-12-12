@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.9.1 — configs live with the app, and each panel keeps its ports
+
+### Changed
+
+- **Configs now live in the app's own config folder, `app_configs/<repository id>_panelbench`, which is part of the app's backup.** Uninstalling the app
+  removes it only if you choose to delete the app's data too. On its first start the app copies your configs, clones and their history from `panelbench/`
+  in Home Assistant's config folder, all but the shipped `ref_` templates, logs each file, and finishes the copy on the next start if it is cut off; the old
+  folder is left as it was for you to remove. The Supervisor no longer warns that the app uses the deprecated `config` map. The app now needs Supervisor
+  2026.07.1 or later; an older one cannot read it, so it drops out of the store and an installed copy is offered no update.
+- **Each panel keeps its ports across restarts**, whatever order the panels start in, where a restart could give one panel another's ports. A panel moves
+  only when something else holds its ports or `base_http_port` changes, and the log names each move. A deleted config's ports are free again at the next
+  start.
+
+### Removed
+
+- **Supervisor discovery.** Home Assistant finds each panel over mDNS, as it finds a real panel. With several panels running, the SpanPanel/span
+  integration discovers every one from v2.3.0; an earlier version discovers only the first, and the rest are added by hand with the ports the dashboard
+  shows. A discovery entry an earlier release left with the Supervisor can stay until the Supervisor drops it, when the app is uninstalled; it is
+  harmless, since the integration only ever applies the ports of the panel that answers on them.
+
 ## 2.9.0 — SPAN release 202645, and the device ids real panels publish
 
 **PanelBench runs on `ebus-panel-sim` 0.11.0. Its generated templates are each panel's latest capture, on SPAN release 202645 where the emitter has one,
