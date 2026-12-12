@@ -20,6 +20,8 @@ venv/
 .last_config
 # Written by panelbench/run.sh's one-time config migration (DEVELOPER.md's docker run mounts configs/ at /config)
 .config_migration_done
+# Each panel's ports, recorded by serial beside the configs (src/panelbench/panel_ports.py)
+.panel_ports.json
 configs/rates/rates_cache.yaml
 
 # Roadmap and planning docs (not published yet)

@@ -13,8 +13,11 @@ data and entity discovery — no manual URL or token configuration needed.
 1. Add `https://github.com/SpanPanel/panelbench` as a third-party app repository in Home Assistant if you have not already
 2. Install and start this app
 3. The `span-panel` integration discovers simulated panels
-   automatically — each running panel appears as a separate
-   discoverable device in HA
+   automatically over mDNS, as it finds a real panel — each running
+   panel appears as a separate discoverable device in HA. Every panel
+   is discovered from integration v2.3.0; an earlier version discovers
+   only the first, and the rest are added by hand with the ports the
+   dashboard shows. Each panel keeps its ports across restarts.
 4. Open the web dashboard via the **Open Web UI** button to configure
    panels, manage entities, clone a real panel, and run energy
    modeling
@@ -136,7 +139,7 @@ System, light, or dark theme via the header selector.
 | `log_level` | `INFO` | Logging verbosity |
 | `advertise_address` | (auto-detected) | IP to advertise via mDNS (leave blank for auto) |
 | `dashboard_enabled` | `true` | Enable the web dashboard |
-| `base_http_port` | `8081` | Base port for per-panel HTTP servers (first panel uses this port, second uses port+1, etc.). Each panel also serves the same API over TLS 1000 ports above its HTTP one |
+| `base_http_port` | `8081` | Base port for per-panel HTTP servers. A panel the app has not run before gets the lowest free port from here, and keeps it across restarts. Each panel also serves the same API over TLS 1000 ports above its HTTP one |
 
 ## Firmware version
 

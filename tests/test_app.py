@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,10 +13,11 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from panelbench.app import SimulatorApp, _discover_configs, _file_hash
 from panelbench.bootstrap import BootstrapHttpServer
-from panelbench.const import DEFAULT_FIRMWARE_VERSION
+from panelbench.const import DEFAULT_FIRMWARE_VERSION, https_port_for
 from panelbench.emitter_adapter.runtime import start_clone as _real_start_clone
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.panel import PanelInstance
+from panelbench.panel_ports import PORTS_FILENAME
 from panelbench.reference_templates import reference_template
 from panelbench.schema import load_schema
 from tests._helpers import CURRENT_FIRMWARE, EARLIER_FIRMWARE
@@ -262,6 +264,28 @@ async def _started(
     with patch("panelbench.app.BootstrapHttpServer", return_value=mock_server) as server_cls:
         panel = await app._start_panel(config)
     return panel, server_cls, advertiser
+
+
+class TestPanelKeepsItsPorts:
+    """`_start_panel` serves and announces a panel on the port recorded for its serial."""
+
+    @pytest.mark.asyncio
+    async def test_a_recorded_port_is_served_and_announced(
+        self, tmp_path: Path, amqtt_broker: tuple[str, int]
+    ) -> None:
+        # Not the base port, which a panel never seen would get.
+        (tmp_path / PORTS_FILENAME).write_text(
+            json.dumps({"http_ports": {"SIM-FW-0001": 8123}}), encoding="utf-8"
+        )
+
+        panel, server_cls, advertiser = await _started(tmp_path, amqtt_broker, "")
+        try:
+            assert server_cls.call_args.kwargs["port"] == 8123
+            assert server_cls.call_args.kwargs["https_port"] == https_port_for(8123)
+            assert advertiser.register_panel.call_args.kwargs["port"] == 8123
+            assert advertiser.register_panel.call_args.kwargs["https_port"] == https_port_for(8123)
+        finally:
+            await panel.stop()
 
 
 class TestOneFirmwareString:
