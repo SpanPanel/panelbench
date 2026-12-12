@@ -82,11 +82,6 @@ class PanelPorts:
         """The ports beside a config directory, where no config scan reads them."""
         return cls(config_dir / PORTS_FILENAME, base_http_port)
 
-    def assigned(self, serial: str) -> PortRecord | None:
-        """What *serial* was last given, or None for a panel never seen."""
-        with self._locked():
-            return self._read().get(serial)
-
     def forget_all_but(self, serials: Collection[str]) -> None:
         """Drop the records of panels no config names any more, so their ports are free.
 
@@ -206,7 +201,10 @@ class PanelPorts:
             return
         if previous.port == port:
             _LOGGER.info(
-                "Panel %s keeps HTTP port %d under base port %d", serial, port, previous.base
+                "Panel %s keeps HTTP port %d under the new base port %d",
+                serial,
+                port,
+                self._base_http_port,
             )
             return
         if previous.base != self._base_http_port:

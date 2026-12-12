@@ -27,7 +27,7 @@ import pytest
 
 from panelbench.app import SimulatorApp, _config_serials
 from panelbench.const import https_port_for
-from panelbench.panel_ports import PORTS_FILENAME, PanelPorts, PortRecord
+from panelbench.panel_ports import PORTS_FILENAME, PanelPorts
 
 _BASE = 9000
 
@@ -373,14 +373,15 @@ async def test_an_entry_that_is_not_a_port_is_ignored(
         },
     )
 
-    with caplog.at_level(logging.WARNING, logger="panelbench.panel_ports"):
-        ports = _ports(tmp_path)
-        assert ports.assigned("sim-a") == PortRecord(_BASE, _BASE + 5)
-        assert ports.assigned("sim-b") is None
-        assert ports.assigned("sim-c") is None
-        assert ports.assigned("sim-d") is None
+    with caplog.at_level(logging.INFO, logger="panelbench.panel_ports"):
+        started = await _start_all(_ports(tmp_path), _Host(), ["sim-a", "sim-b", "sim-c", "sim-d"])
 
+    # sim-a keeps its port; the others are panels never seen, given the lowest free.
+    assert started == {"sim-a": _BASE + 5, "sim-b": _BASE, "sim-c": _BASE + 1, "sim-d": _BASE + 2}
     assert "ignoring the entry for 'sim-b'" in caplog.text
+    for serial in ("sim-b", "sim-c", "sim-d"):
+        assert f"Panel {serial} is given HTTP port" in caplog.text
+    assert "Panel sim-a" not in caplog.text
 
 
 async def test_a_record_no_config_names_gives_its_port_back(
@@ -426,15 +427,32 @@ def test_one_unreadable_config_keeps_every_record(tmp_path: Path, broken: str) -
     assert _config_serials(tmp_path) is None
 
 
-def test_the_app_keeps_ports_beside_its_configs(tmp_path: Path) -> None:
+async def test_the_app_keeps_ports_beside_its_configs(tmp_path: Path) -> None:
     """Where the configs live, so the app's backup carries them with the panels:
     ``/config`` in the Home Assistant App, ``configs/`` when run locally."""
     _write(tmp_path, {"http_ports": {"sim-a": {"base": _BASE, "port": 9123}}})
 
     app = SimulatorApp(config_dir=tmp_path, base_http_port=_BASE)
+    port, _server = await app._ports.bind("sim-a", _Host().build)
 
     assert app._ports.path == tmp_path / PORTS_FILENAME
-    assert app._ports.assigned("sim-a") == PortRecord(_BASE, 9123)
+    assert port == 9123
+
+
+async def test_a_port_that_is_still_free_under_a_new_base_is_kept_and_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The base moved but the panel's port is the lowest free one from the new base
+    too: nothing moved, so an INFO naming the new base, and the record takes it."""
+    _write(tmp_path, {"http_ports": {"sim-a": {"base": _BASE, "port": 9300}}})
+
+    with caplog.at_level(logging.INFO, logger="panelbench.panel_ports"):
+        started = await _start_all(_ports(tmp_path, base=9300), _Host(), ["sim-a"])
+
+    assert started == {"sim-a": 9300}
+    assert _recorded(tmp_path) == {"sim-a": (9300, 9300)}
+    assert "Panel sim-a keeps HTTP port 9300 under the new base port 9300" in caplog.text
+    assert _warnings(caplog) == []
 
 
 def test_the_lock_file_sits_beside_the_ports(tmp_path: Path) -> None:

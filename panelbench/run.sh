@@ -104,6 +104,10 @@ mkdir -p "${CONFIG_DIR}"
 # to copy is reported and the start goes on, since the original is still there,
 # and the next start tries it again: the done marker is written only once every
 # entry has landed.
+#
+# The in-progress marker lists each entry as it lands, and a resumed start copies
+# only entries it does not list. So while one entry keeps failing, a config the
+# user deleted after it was copied is not brought back either.
 migrate_configs() {
     local old_dir="$1" new_dir="$2" done_marker in_progress src name temporary failed=0
     done_marker="${new_dir}/.config_migration_done"
@@ -133,7 +137,7 @@ migrate_configs() {
             echo "nothing to copy: ${old_dir} did not exist" > "${done_marker}"
             return 0
         fi
-        echo "copying from ${old_dir}" > "${in_progress}"
+        echo "# copying from ${old_dir}; each entry copied so far follows" > "${in_progress}"
         echo "Config migration: copying an earlier release's configs from ${old_dir} into the app's own config folder, ${new_dir}"
     fi
 
@@ -146,12 +150,16 @@ migrate_configs() {
             if [[ "${name}" == ref_* ]]; then
                 continue
             fi
+            if grep -Fxq -- "${name}" "${in_progress}"; then
+                continue
+            fi
             if [ -e "${new_dir}/${name}" ]; then
                 echo "Config migration: ${name} is already in ${new_dir}, so it is left as it is"
                 continue
             fi
             temporary="${new_dir}/.migrating.${name}"
             if cp -Rp "${src}" "${temporary}" && mv "${temporary}" "${new_dir}/${name}"; then
+                printf '%s\n' "${name}" >> "${in_progress}"
                 echo "Config migration: copied ${name} from ${old_dir}"
             else
                 rm -rf "${temporary}"

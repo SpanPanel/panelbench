@@ -170,6 +170,37 @@ def test_a_file_that_cannot_be_copied_is_reported_and_tried_again_next_start(
     assert not (new_dir / _IN_PROGRESS).exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_config_deleted_while_a_copy_is_unfinished_is_not_brought_back(
+    tmp_path: Path,
+) -> None:
+    """While one entry keeps failing the copy stays unfinished, and each start
+    resumes it. A config that landed and that the user then deleted must stay
+    deleted: a resume copies only entries it has never copied."""
+    old_dir, new_dir = _dirs(tmp_path)
+    (old_dir / "A.yaml").write_text(_CLONE)
+    bad = old_dir / "BAD.yaml"
+    bad.write_text(_CLONE)
+    bad.chmod(0)
+
+    _migrate(old_dir, new_dir)
+    assert (new_dir / "A.yaml").exists()
+    (new_dir / "A.yaml").unlink()
+
+    log = _migrate(old_dir, new_dir)
+
+    assert not (new_dir / "A.yaml").exists()
+    assert "A.yaml" not in log
+    assert "could not copy BAD.yaml" in log
+
+    bad.chmod(0o644)
+    log = _migrate(old_dir, new_dir)
+
+    assert (new_dir / "BAD.yaml").read_text() == _CLONE
+    assert not (new_dir / "A.yaml").exists()
+    assert sorted(p.name for p in new_dir.iterdir()) == [_MARKER, "BAD.yaml"]
+
+
 def test_a_start_cut_off_mid_copy_is_resumed_and_its_partial_copy_never_used(
     tmp_path: Path,
 ) -> None:
