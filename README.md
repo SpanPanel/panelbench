@@ -59,7 +59,8 @@ from **v2.3.0**.
 5. The `span-panel` integration discovers running panels automatically via the Supervisor Discovery API
 6. Open the web dashboard via **Open Web UI** to configure panels
 
-The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Each panel runs on its own pair of ports: a bootstrap
+The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Its configs, clones included, live in the app's own
+config folder, which is part of the app's backup and is removed if the app is uninstalled. Each panel runs on its own pair of ports: a bootstrap
 HTTP port (starting from `base_http_port`, default 8081) and a TLS port 1000 above it (9081), serving the same API. The dashboard shows both next to each
 running panel's serial number, and discovery publishes both, so a panel added from a discovery notification needs neither.
 

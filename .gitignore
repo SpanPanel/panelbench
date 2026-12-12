@@ -18,6 +18,8 @@ venv/
 .superpowers/
 **/superpowers/
 .last_config
+# Written by panelbench/run.sh's one-time config migration (DEVELOPER.md's docker run mounts configs/ at /config)
+.config_migration_done
 configs/rates/rates_cache.yaml
 
 # Roadmap and planning docs (not published yet)

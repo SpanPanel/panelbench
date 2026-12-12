@@ -316,7 +316,7 @@ EOF
 
 docker run --rm \
   -p 18883:18883 -p 8081:8081 -p 18080:18080 \
-  -v $(pwd)/configs:/config/panelbench \
+  -v $(pwd)/configs:/config \
   -v $(pwd)/.local/addon-test:/data \
   panelbench:local
 ```

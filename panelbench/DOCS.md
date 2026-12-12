@@ -167,11 +167,20 @@ firmware_version: spanos3/r202633/02
 
 ## Custom configs
 
-Place simulation config YAML files in `/config/panelbench/` and
-set the `config_file` option to the filename. The config controls panel
-size, circuit names, solar/battery presence, and load profiles. Or
-simply clone your real panel from the dashboard — no manual config
-needed.
+Configs live in this app's own config folder, mounted at `/config`
+inside the app. Place simulation config YAML files there and they
+appear in the dashboard. The config controls panel size, circuit
+names, solar/battery presence, and load profiles. Or simply clone your
+real panel from the dashboard — no manual config needed.
+
+The folder is part of this app's backup, and is removed when the app
+is uninstalled. Back the app up first if you want its configs kept.
+
+Earlier releases kept configs in Home Assistant's config folder, in
+`panelbench/`. On its first start, while its own folder holds no
+configs of yours, the app copies that folder's files across, except
+the shipped `ref_` templates, and logs each one. It does this once,
+and leaves the old folder as it was for you to remove.
 
 A panel without a feedthrough module sets `panel_config.feedthrough:
 false`, and on SPAN release 202645 a hardware 3.0 one then publishes no

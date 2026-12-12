@@ -60,17 +60,83 @@ export SECRETS_DIR="/data/secrets"
 export BROKER_USERNAME="span"
 export BROKER_PASSWORD="sim-password"
 
-# PanelBench owns this directory outright. It used to be /config/span_simulator,
-# which the flat SPAN Panel Simulator add-on also writes to and still does -- the
-# slug changed in the rename and the config path did not. Two add-ons publishing
-# incompatible schemas shared one config store, and because seeding only ever
-# creates a file that is missing, whichever add-on got there first decided what
-# the other one loaded, permanently. A host that had run the flat simulator handed
-# PanelBench a flat-era default_MAIN_40.yaml with no `grid_forming` and no
-# `islandable`, so the BESS published no MID and nothing said why.
-LEGACY_CONFIG_DIR="/config/span_simulator"
-CONFIG_DIR="/config/panelbench"
+# The app's own config folder (`map: app_config`). It goes into the app's backup
+# and is removed with the app.
+#
+# Earlier releases kept configs in Home Assistant's config folder, through the
+# deprecated `map: config`, at /config/panelbench, which this app now sees
+# read-only as /homeassistant/panelbench (`map: homeassistant_config`).
+#
+# Before that it was /config/span_simulator, which the flat SPAN Panel Simulator
+# add-on also writes to and still does -- the slug changed in the rename and the
+# config path did not. Two add-ons publishing incompatible schemas shared one
+# config store, and because seeding only ever creates a file that is missing,
+# whichever add-on got there first decided what the other one loaded, permanently.
+# A host that had run the flat simulator handed PanelBench a flat-era
+# default_MAIN_40.yaml with no `grid_forming` and no `islandable`, so the BESS
+# published no MID and nothing said why.
+LEGACY_CONFIG_DIR="/homeassistant/span_simulator"
+PREVIOUS_CONFIG_DIR="/homeassistant/panelbench"
+CONFIG_DIR="/config"
 mkdir -p "${CONFIG_DIR}"
+
+# Copy the configs an earlier release kept in Home Assistant's config folder into
+# the app's own, once.
+#
+# Unlike the span_simulator folder below, the old folder is safe to copy from:
+# PanelBench alone wrote it. Everything in it is copied but the `ref_*` templates,
+# which belong to the release and are laid down fresh below -- clones, the history
+# databases beside them, `.last_config` and the dashboard's rate cache. Nothing is
+# overwritten and nothing is deleted: the old folder is mounted read-only, and
+# stays as it was for the user to remove.
+#
+# It runs only while the app's folder holds no config of the user's, so a folder
+# already in use is never mixed with the old one, and at most once: the marker is
+# written whatever the outcome, so a config deleted after the copy is never
+# brought back. A file that fails to copy is reported and skipped rather than
+# stopping the app, since the original is still there to copy by hand.
+migrate_configs() {
+    local old_dir="$1" new_dir="$2" marker src name
+    marker="${new_dir}/.config_migration_done"
+    if [ -e "${marker}" ]; then
+        return 0
+    fi
+
+    for src in "${new_dir}"/*.yaml "${new_dir}"/*.yml; do
+        [ -f "${src}" ] || continue
+        name="$(basename "${src}")"
+        if [[ "${name}" != ref_* ]]; then
+            echo "Config migration: ${new_dir} already holds configs, so nothing is copied from ${old_dir}"
+            echo "not copied from ${old_dir}: ${new_dir} already held configs" > "${marker}"
+            return 0
+        fi
+    done
+
+    if [ ! -d "${old_dir}" ]; then
+        echo "nothing to copy: ${old_dir} did not exist" > "${marker}"
+        return 0
+    fi
+
+    echo "Config migration: copying an earlier release's configs from ${old_dir} into the app's own config folder, ${new_dir}"
+    for src in "${old_dir}"/* "${old_dir}"/.[!.]* "${old_dir}"/..?*; do
+        [ -e "${src}" ] || continue
+        name="$(basename "${src}")"
+        if [[ "${name}" == ref_* ]]; then
+            continue
+        fi
+        if [ -e "${new_dir}/${name}" ]; then
+            echo "Config migration: kept the existing ${name} rather than the copy in ${old_dir}"
+        elif cp -Rp "${src}" "${new_dir}/${name}"; then
+            echo "Config migration: copied ${name} from ${old_dir}"
+        else
+            echo "WARNING: Config migration: could not copy ${name} from ${old_dir}; the original is still there"
+        fi
+    done
+    echo "Config migration: ${old_dir} is left as it was; remove it once the copies are confirmed"
+    echo "copied from ${old_dir}" > "${marker}"
+}
+
+migrate_configs "${PREVIOUS_CONFIG_DIR}" "${CONFIG_DIR}"
 
 # Lay the shipped configs into the config directory.
 #
@@ -113,8 +179,9 @@ if [ -d "${LEGACY_CONFIG_DIR}" ]; then
     # permission, so a failure here means "nothing to report", not "die".
     legacy_count=$(find "${LEGACY_CONFIG_DIR}" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null | wc -l | tr -d ' ') || legacy_count=0
     if [ "${legacy_count}" != "0" ]; then
-        echo "NOTE: ${legacy_count} config(s) remain in ${LEGACY_CONFIG_DIR}, which PanelBench no longer reads."
-        echo "NOTE: PanelBench now uses ${CONFIG_DIR}. Copy a panel across by hand if you want it back,"
+        echo "NOTE: ${legacy_count} config(s) remain in ${LEGACY_CONFIG_DIR} (span_simulator in Home Assistant's"
+        echo "NOTE: config folder), which PanelBench no longer reads. PanelBench now keeps configs in its own"
+        echo "NOTE: app config folder. Copy a panel across by hand if you want it back,"
         echo "NOTE: but check it declares 'grid_forming' under 'bess:' -- configs written by the flat"
         echo "NOTE: simulator predate that key, and without it a battery publishes no MID."
     fi
