@@ -1,6 +1,6 @@
 name: "SPAN PanelBench"
 description: "Simulates a SPAN electrical panel for testing and upgrade modeling"
-version: "2.9.0"
+version: "2.9.1"
 slug: "panelbench"
 url: "https://github.com/SpanPanel/panelbench"
 image: "ghcr.io/spanpanel/panelbench/{arch}"
@@ -9,16 +9,20 @@ arch:
   - aarch64
 host_network: true
 homeassistant_api: true
-discovery:
-  - span_panel
 ingress: true
 ingress_port: 18080
 panel_icon: "mdi:flash"
 panel_title: "SPAN PanelBench"
 watchdog: "http://[HOST]:[PORT:18080]/"
 map:
-  - type: config
+  # The app's own folder, mounted at /config: configs live with the app and go
+  # into its backup.
+  - type: app_config
     read_only: false
+  # Home Assistant's config folder, at /homeassistant, read only: run.sh reads
+  # the folder earlier releases kept configs in, to move them across once.
+  - type: homeassistant_config
+    read_only: true
 backup: hot
 backup_exclude:
   - "*.key"

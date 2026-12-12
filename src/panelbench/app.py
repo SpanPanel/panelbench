@@ -11,7 +11,6 @@ removed panels, and restarts panels whose configs have changed.
 from __future__ import annotations
 
 import asyncio
-import errno
 import hashlib
 import logging
 from pathlib import Path
@@ -35,6 +34,7 @@ from panelbench.dashboard import DashboardContext, create_dashboard_app
 from panelbench.discovery import PanelAdvertiser, PanelBrowser
 from panelbench.emitter_adapter.runtime import BrokerConnection
 from panelbench.panel import PanelInstance
+from panelbench.panel_ports import PanelPorts
 from panelbench.panel_secrets import SECRETS_FILENAME, PanelSecretsStore
 from panelbench.recorder import RecorderDataSource
 from panelbench.schema import HomieSchemaRegistry, load_schema, render_for_panel
@@ -46,7 +46,6 @@ if TYPE_CHECKING:
     from panelbench.config_types import BESSConfigYAML
     from panelbench.engine import DynamicSimulationEngine
     from panelbench.ha_api.client import HAClient, HAConnectionConfig
-    from panelbench.supervisor_discovery import SupervisorDiscovery
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +87,30 @@ def _discover_configs(config_dir: Path, config_filter: str | None = None) -> dic
         for path in sorted(config_dir.glob(pattern)):
             configs[path] = _file_hash(path)
     return configs
+
+
+def _config_serials(config_dir: Path) -> set[str] | None:
+    """The serial every config in *config_dir* names, or None if one cannot be read.
+
+    Every config, not only those this instance runs: another instance sharing the
+    folder runs the rest. None rather than a partial set, so a config that fails to
+    parse for a while does not cost its panel the port it is known by.
+    """
+    serials: set[str] = set()
+    for pattern in ("*.yaml", "*.yml"):
+        for path in sorted(config_dir.glob(pattern)):
+            try:
+                raw: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+                _LOGGER.info("Keeping every panel's ports: %s cannot be read: %s", path.name, exc)
+                return None
+            panel_config = raw.get("panel_config") if isinstance(raw, dict) else None
+            serial = panel_config.get("serial_number") if isinstance(panel_config, dict) else None
+            if not isinstance(serial, str) or not serial:
+                _LOGGER.info("Keeping every panel's ports: %s names no serial", path.name)
+                return None
+            serials.add(serial)
+    return serials
 
 
 class SimulatorApp:
@@ -132,7 +155,7 @@ class SimulatorApp:
         self._broker_password = broker_password
         self._broker_host = broker_host
         self._broker_port = broker_port
-        self._base_http_port = base_http_port
+        self._ports = PanelPorts.in_config_dir(config_dir, base_http_port)
         self._cert_dir = cert_dir or Path("/tmp/span-sim-certs")
         self._homie_schema_path = homie_schema_path
         self._dashboard_port = dashboard_port
@@ -146,7 +169,6 @@ class SimulatorApp:
         self._panel_start_errors: dict[str, str] = {}  # filename -> last error message
         self._panel_servers: dict[str, BootstrapHttpServer] = {}
         self._panel_ports: dict[str, int] = {}
-        self._used_ports: set[int] = set()
         self._dashboard_runner: web.AppRunner | None = None
         self._advertiser: PanelAdvertiser | None = None
         self._panel_browser: PanelBrowser | None = None
@@ -156,23 +178,6 @@ class SimulatorApp:
         self._reload_event: asyncio.Event = asyncio.Event()
         self._ha_config = ha_config
         self._ha_client: HAClient | None = None
-        self._supervisor_discovery: SupervisorDiscovery | None = None
-
-    # ------------------------------------------------------------------
-    # Port allocation
-    # ------------------------------------------------------------------
-
-    def _allocate_port(self) -> int:
-        """Return the lowest available port from the base."""
-        port = self._base_http_port
-        while port in self._used_ports:
-            port += 1
-        self._used_ports.add(port)
-        return port
-
-    def _release_port(self, port: int) -> None:
-        """Release a port back to the pool."""
-        self._used_ports.discard(port)
 
     # ------------------------------------------------------------------
     # Dashboard helpers
@@ -345,7 +350,7 @@ class SimulatorApp:
         self._panels[config_path] = panel
         self._serial_to_panel[serial] = panel
 
-        # Create per-panel bootstrap server (plaintext + TLS) with port allocation.
+        # Create per-panel bootstrap server (plaintext + TLS) on the panel's ports.
         # Bound outside the closure: the bundle is known to exist here, and a
         # nested read of the attribute would not be.
         certs = self._certs
@@ -367,32 +372,12 @@ class SimulatorApp:
                 registration_limit=limit,
             )
 
-        port = self._allocate_port()
-        server = _build(port)
-        max_port_retries = 20
-        for _attempt in range(max_port_retries):
-            try:
-                await server.start()
-                break
-            except OSError as exc:
-                if exc.errno != errno.EADDRINUSE:
-                    raise
-                # Either half of the pair may be the one in use; both move
-                # together, so the next allocation is a clean pair.
-                _LOGGER.warning("Port %d in use for panel %s, trying next port", port, serial)
-                self._release_port(port)
-                port = self._allocate_port()
-                server = _build(port)
-        else:
-            raise OSError(
-                f"Could not find an available port for panel {serial} "
-                f"after {max_port_retries} attempts"
-            )
+        port, server = await self._ports.bind(serial, _build)
 
         self._panel_servers[serial] = server
         self._panel_ports[serial] = port
 
-        # Register with mDNS advertiser
+        # Announce on mDNS, with both ports, as a real panel announces itself.
         if self._advertiser is not None:
             await self._advertiser.register_panel(
                 serial,
@@ -400,12 +385,6 @@ class SimulatorApp:
                 model=panel_model,
                 port=port,
                 https_port=https_port_for(port),
-            )
-
-        # Register with Supervisor Discovery
-        if self._supervisor_discovery is not None and self._supervisor_discovery.is_available:
-            await self._supervisor_discovery.register_panel(
-                serial, port, https_port=https_port_for(port)
             )
 
         _LOGGER.info("Registered panel %s from %s on port %d", serial, config_path.name, port)
@@ -556,18 +535,14 @@ class SimulatorApp:
         if server is not None:
             await server.stop()
 
-        # Release allocated port
+        # Free the panel's port for its next start; it stays the panel's.
         port = self._panel_ports.pop(serial, None)
         if port is not None:
-            self._release_port(port)
+            self._ports.release(port)
 
         # Unregister from mDNS
         if self._advertiser is not None:
             await self._advertiser.unregister_panel(serial)
-
-        # Unregister from Supervisor Discovery
-        if self._supervisor_discovery is not None:
-            await self._supervisor_discovery.unregister_panel(serial)
 
         _LOGGER.info("Unregistered panel %s", serial)
 
@@ -803,17 +778,7 @@ class SimulatorApp:
                 await ha_client.close()
                 ha_client = None
 
-        # 3b. Initialise Supervisor Discovery (add-on mode).
-        from panelbench.supervisor_discovery import SupervisorDiscovery
-
-        self._supervisor_discovery = SupervisorDiscovery(
-            advertise_address=self._advertise_address,
-        )
-        if self._supervisor_discovery.is_available:
-            await self._supervisor_discovery.cleanup_stale()
-            _LOGGER.info("Supervisor Discovery: available (add-on mode)")
-
-        # 3c. Start mDNS advertiser and panel browser before the dashboard
+        # 3b. Start mDNS advertiser and panel browser before the dashboard
         # is reachable so discovery results are available on first load.
         advertiser = PanelAdvertiser(
             advertise_address=self._advertise_address,
@@ -825,7 +790,7 @@ class SimulatorApp:
         self._panel_browser = browser
         await browser.start()
 
-        # 3d. Start dashboard on its own port — HA client and panel
+        # 3c. Start dashboard on its own port — HA client and panel
         # browser are already initialised so the context is complete.
         dashboard_ctx = DashboardContext(
             config_dir=self._config_dir,
@@ -863,6 +828,11 @@ class SimulatorApp:
         # 5. Each panel owns its own emitter+publisher (MQTT connection),
         # so the app no longer holds a top-level MQTT client.  Just start
         # all panels and run the reload watcher.
+        # 5b. A panel whose config is gone gives its ports back.
+        serials = _config_serials(self._config_dir)
+        if serials is not None:
+            await asyncio.to_thread(self._ports.forget_all_but, serials)
+
         self._running = True
         try:
             # 6. Initial config scan — start all panels
@@ -876,9 +846,6 @@ class SimulatorApp:
             # Stop all panels (this also stops per-panel HTTP servers)
             for path in list(self._panels):
                 await self._stop_panel(path)
-            # Cleanup Supervisor Discovery entries
-            if self._supervisor_discovery is not None:
-                await self._supervisor_discovery.cleanup_all()
             if self._panel_browser is not None:
                 await self._panel_browser.stop()
             if self._advertiser is not None:

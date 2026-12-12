@@ -306,17 +306,18 @@ docker build -f panelbench/Dockerfile \
 mkdir -p .local/addon-test
 cat > .local/addon-test/options.json <<'EOF'
 {
-  "config_file": "panelbench/default_config.yaml",
   "tick_interval": 1.0,
   "log_level": "INFO",
-  "advertise_address": "",
-  "dashboard_enabled": true
+  "dashboard_enabled": true,
+  "base_http_port": 8081
 }
 EOF
 
+# configs/ stands in for the app's own config folder. Where detection would name
+# the container's address, give the host's: -e ADVERTISE_ADDRESS=192.168.1.50
 docker run --rm \
-  -p 18883:18883 -p 8081:8081 -p 18080:18080 \
-  -v $(pwd)/configs:/config/panelbench \
+  -p 18883:18883 -p 8081:8081 -p 9081:9081 -p 18080:18080 \
+  -v $(pwd)/configs:/config \
   -v $(pwd)/.local/addon-test:/data \
   panelbench:local
 ```
@@ -328,8 +329,8 @@ only way to test the full add-on lifecycle.
 
 ## Multi-Panel Limitations
 
-The simulator can load multiple configs, but each panel shares the same host IP and HTTP server. Since a real SPAN panel has its own IP, the integration's
-discovery flow deduplicates panels that resolve to the same address.
+The simulator can load multiple configs. Each panel has its own ports, kept across restarts, but they all share the host IP, where a real SPAN panel has its
+own. The `span-panel` integration's zeroconf discovery tells panels at one address apart by serial from v2.3.0; an earlier version discovers only the first.
 
 For true multi-panel simulation, assign separate IPs to the host:
 
@@ -827,6 +828,7 @@ simulator/
     weather.py              # Open-Meteo historical weather
     publisher.py            # Homie MQTT publisher (with diffing)
     bootstrap.py            # HTTP API server
+    panel_ports.py          # Each panel's ports, kept across restarts
     discovery.py            # mDNS advertisement
     certs.py                # TLS certificate generation
     models.py               # Snapshot dataclasses

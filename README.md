@@ -50,18 +50,23 @@ Click a simulator configuration to view it. Templates are read-only. A running s
 PanelBench installs as a Home Assistant app from this repository. Images are published for `amd64` and `aarch64`, and the app is not distributed through HACS.
 It requires the `span-panel` integration **v2.1.2 or later**, which reads the SPAN firmware release 202639 the two tracked templates publish. The
 [reference panels](#templates), and `ref_MLO_48_TANDEMS.yaml`, which is built from one, need **v2.2.0 or later**; its tandem-quad is drawn and judged correctly
-from **v2.3.0**.
+from **v2.3.0**. It needs Supervisor **2026.07.1 or later**, the first to know an app's own config folder. An older Supervisor cannot read the app,
+so it drops out of the store, and an installed copy keeps running its earlier release but is offered no update until the Supervisor updates.
 
 1. Go to **Settings > Apps** > **App Store** > three-dot menu > **Repositories**
 2. Add `https://github.com/SpanPanel/panelbench`
 3. Install **SPAN PanelBench** from the store
 4. Start the App — the shipped templates are included
-5. The `span-panel` integration discovers running panels automatically via the Supervisor Discovery API
+5. The `span-panel` integration discovers running panels automatically over mDNS, as it finds a real panel (see [Several panels at one address](#several-panels-at-one-address))
 6. Open the web dashboard via **Open Web UI** to configure panels
 
-The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Each panel runs on its own pair of ports: a bootstrap
-HTTP port (starting from `base_http_port`, default 8081) and a TLS port 1000 above it (9081), serving the same API. The dashboard shows both next to each
-running panel's serial number, and discovery publishes both, so a panel added from a discovery notification needs neither.
+The App runs the simulator in a container with its own Mosquitto broker. No real SPAN hardware is needed. Its configs, clones included, live in the app's own
+config folder (`app_configs/<repository id>_panelbench` on the host, `/config` in the app), which is part of the app's backup. Uninstalling the app removes
+it only if you choose to delete the app's data too. Each panel runs on its own pair of ports: a bootstrap
+HTTP port (starting from `base_http_port`, default 8081) and a TLS port 1000 above it (9081), serving the same API. A panel keeps its ports across restarts,
+recorded by serial in `.panel_ports.json` in the config folder, and moves only when something else holds them or `base_http_port` changes, which the log
+reports. The dashboard shows both next to each running panel's serial number, and each panel's mDNS announcement publishes both, so a panel added from a
+discovery notification needs neither.
 
 The pair mirrors hardware, and the integration needs both: it fetches the panel's CA over the plaintext port — it has nothing to trust yet at that point — and
 then refuses to pin it unless it validates the certificate served on the TLS port.
@@ -89,16 +94,16 @@ with mDNS advertising on your LAN IP. No `sudo` required.
 
 Open the dashboard at **[http://localhost:18080](http://localhost:18080)**.
 
-### Multi-panel in standalone mode
+### Several panels at one address
 
 Home Assistant discovers a running panel over zeroconf with nothing to type in, provided HA and PanelBench sit on a network segment where mDNS reaches between
-them. Each panel advertises itself separately, publishing its own serial number, HTTP port and TLS port. Where mDNS does not reach — HA in a bridge-networked
-container, or a different subnet or VLAN — nothing is discovered and every panel is added by hand with the steps below.
+them. This holds for the Home Assistant App and for standalone mode alike. Each panel advertises itself separately, publishing its own serial number, HTTP port
+and TLS port. Where mDNS does not reach — HA in a bridge-networked container, or a different subnet or VLAN — nothing is discovered and every panel is added by
+hand with the steps below.
 
-**Only the first panel at a given address is discovered automatically.** The integration's zeroconf handler stops as soon as the host address belongs to a
-config entry, so a second panel at that address never reaches the serial-number check that would tell it apart. The Home Assistant App has no such limit —
-Supervisor discovery deduplicates by serial, so every panel it runs is discovered — but in standalone mode all panels share one address, so add the rest by hand
-using the port shown in the dashboard panel list:
+All the panels PanelBench runs share its address. The `span-panel` integration tells them apart by serial number from **v2.3.0**, so each one is discovered.
+An earlier version's zeroconf handler stops as soon as the host address belongs to a config entry, so only the first panel at that address is discovered; add
+the rest by hand using the port shown in the dashboard panel list:
 
 1. In HA, go to **Settings > Devices & Services > Add Integration**
 2. Search for **Span Panel** and enter the host IP and bootstrap HTTP port (e.g. `192.168.1.50` port `8082`)

@@ -10,11 +10,19 @@ data and entity discovery — no manual URL or token configuration needed.
 
 ## Getting started
 
+This app needs Supervisor 2026.07.1 or later, which knows the app's
+own config folder. An older Supervisor cannot read this release: the
+app drops out of the store, and an installed copy keeps running its
+earlier release but is offered no update until the Supervisor updates.
+
 1. Add `https://github.com/SpanPanel/panelbench` as a third-party app repository in Home Assistant if you have not already
 2. Install and start this app
 3. The `span-panel` integration discovers simulated panels
-   automatically — each running panel appears as a separate
-   discoverable device in HA
+   automatically over mDNS, as it finds a real panel — each running
+   panel appears as a separate discoverable device in HA. Every panel
+   is discovered from integration v2.3.0; an earlier version discovers
+   only the first, and the rest are added by hand with the ports the
+   dashboard shows. Each panel keeps its ports across restarts.
 4. Open the web dashboard via the **Open Web UI** button to configure
    panels, manage entities, clone a real panel, and run energy
    modeling
@@ -131,12 +139,10 @@ System, light, or dark theme via the header selector.
 
 | Option | Default | Description |
 | ------ | ------- | ----------- |
-| `config_file` | `panelbench/default_config.yaml` | Simulation config (relative to `/config`) |
 | `tick_interval` | `1.0` | Seconds between simulation updates |
 | `log_level` | `INFO` | Logging verbosity |
-| `advertise_address` | (auto-detected) | IP to advertise via mDNS (leave blank for auto) |
 | `dashboard_enabled` | `true` | Enable the web dashboard |
-| `base_http_port` | `8081` | Base port for per-panel HTTP servers (first panel uses this port, second uses port+1, etc.). Each panel also serves the same API over TLS 1000 ports above its HTTP one |
+| `base_http_port` | `8081` | Base port for per-panel HTTP servers. A panel gets the lowest free port from here, and keeps it across restarts. Changing this moves every panel to a port from the new base as it next starts, and the log names each move. Each panel also serves the same API over TLS 1000 ports above its HTTP one |
 
 ## Firmware version
 
@@ -167,11 +173,23 @@ firmware_version: spanos3/r202633/02
 
 ## Custom configs
 
-Place simulation config YAML files in `/config/panelbench/` and
-set the `config_file` option to the filename. The config controls panel
-size, circuit names, solar/battery presence, and load profiles. Or
-simply clone your real panel from the dashboard — no manual config
-needed.
+Configs live in this app's own config folder. Home Assistant keeps it
+in its app configs folder as `app_configs/<repository id>_panelbench`,
+which apps such as Samba share and SSH can reach, and mounts it at
+`/config` inside the app. Place simulation config YAML files there and
+they appear in the dashboard. The config controls panel size, circuit
+names, solar/battery presence, and load profiles. Or simply clone your
+real panel from the dashboard — no manual config needed.
+
+The folder is part of this app's backup. Uninstalling the app removes
+it only if you choose to delete the app's data as well; back the app
+up first if you want its configs kept either way.
+
+Earlier releases kept configs in Home Assistant's config folder, in
+`panelbench/`. On its first start, while its own folder holds no
+configs of yours, the app copies that folder's files across, except
+the shipped `ref_` templates, and logs each one. It does this once,
+and leaves the old folder as it was for you to remove.
 
 A panel without a feedthrough module sets `panel_config.feedthrough:
 false`, and on SPAN release 202645 a hardware 3.0 one then publishes no
