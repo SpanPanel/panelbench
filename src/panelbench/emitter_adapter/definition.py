@@ -2,7 +2,7 @@
 
 The config stays the source of truth; it also says how the panel behaves, which a
 definition deliberately does not. This module reads the makeup half of it — the
-manifest, the native battery and the load-shedding policy — and, for import,
+manifest, the native batteries and the load-shedding policy — and, for import,
 writes the emitter-option half back, so both directions live side by side and
 cannot drift apart unnoticed.
 """
@@ -21,6 +21,7 @@ from ebus_panel_sim import (
     PanelDefinition,
 )
 
+from panelbench.batteries import enabled_batteries
 from panelbench.emitter_adapter.instance_ids import bess_device_id
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.hardware import panel_variant
@@ -37,11 +38,10 @@ _DEFAULT_INITIAL_SOC_PCT = 50.0
 
 def build_definition(config: SimulationConfig) -> PanelDefinition:
     """The panel *config* describes, as one definition the emitter is built from."""
-    battery = bess_config(config["panel_config"]["serial_number"], config.get("bess") or {})
     return PanelDefinition(
         manifest=build_manifest(config),
         variant=panel_variant(config),
-        bess_configs=() if battery is None else (battery,),
+        bess_configs=bess_configs(config),
         load_shedding=load_shedding_config(config["panel_config"]),
     )
 
@@ -61,10 +61,18 @@ def construct_emitter(
     return Emitter.from_definition(definition, setters, mqttc=transport)
 
 
+def bess_configs(config: SimulationConfig) -> tuple[BESSConfig, ...]:
+    """The emitter's native battery for each battery *config* enables, in config order."""
+    serial = config["panel_config"]["serial_number"]
+    return tuple(_native_battery(serial, section) for section in enabled_batteries(config))
+
+
 def bess_config(serial_number: str, bess: BESSConfigYAML) -> BESSConfig | None:
-    """The emitter's native battery for a YAML ``bess`` section, or ``None`` when disabled."""
-    if not bess.get("enabled"):
-        return None
+    """The emitter's native battery for one battery's YAML, or ``None`` when disabled."""
+    return _native_battery(serial_number, bess) if bess.get("enabled") else None
+
+
+def _native_battery(serial_number: str, bess: BESSConfigYAML) -> BESSConfig:
     raw_mode = bess.get("charge_mode", "self-consumption")
     mode: ChargeMode = "backup-only" if raw_mode == "backup-only" else "self-consumption"
     return BESSConfig(

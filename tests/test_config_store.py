@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from textwrap import dedent
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 import yaml
 
-from panelbench.dashboard.config_store import ConfigStore
+from panelbench.dashboard.config_store import ConfigStore, EditRefused
 from tests._helpers import PANEL_CONFIG, write_config
 
 if TYPE_CHECKING:
@@ -180,3 +180,98 @@ def test_deleting_the_circuit_a_feed_names_drops_the_feed(
 
     exported = yaml.safe_load(store.export_yaml())
     assert "feed" not in exported[section]
+
+
+_BATTERY_EDITS: Final = {
+    "add_bess": lambda store: store.add_bess(),
+    "update_bess_config": lambda store: store.update_bess_config({"max_charge_power": "5000"}),
+    "remove_bess": lambda store: store.remove_bess(),
+    "update_bess_active_days": lambda store: store.update_bess_active_days([0, 1]),
+    "update_battery_charge_mode": lambda store: store.update_battery_charge_mode("backup-only"),
+    "update_battery_profile": lambda store: store.update_battery_profile({8: "charge"}),
+    "apply_battery_preset": lambda store: store.apply_battery_preset("post_solar_discharge"),
+}
+
+
+@pytest.mark.parametrize("edit", list(_BATTERY_EDITS))
+def test_a_dashboard_battery_edit_refuses_a_list_and_leaves_it(tmp_path: Path, edit: str) -> None:
+    """The dashboard edits one battery; several are configured in YAML, and an edit
+    there would overwrite them, so it is refused and nothing changes, on disk either."""
+    config: dict[str, object] = yaml.safe_load(PANEL_CONFIG.read_text(encoding="utf-8"))
+    first = config["bess"]
+    assert isinstance(first, dict)
+    first["grid_forming"] = False
+    second = {
+        **first,
+        "serial_number": "SIM-BESS-32T-TANDEMS-002",
+        "relative_position": "IN_PANEL",
+        "feed": "heat_pump_backup",
+    }
+    config["bess"] = [first, second]
+    path = write_config(tmp_path / "panel.yaml", config)
+    on_disk = path.read_bytes()
+    store = ConfigStore()
+    store.load_from_file(path)
+    held = store.export_yaml()
+
+    with pytest.raises(
+        EditRefused,
+        match=(
+            r"^This config lists its batteries in YAML \(2\); the dashboard edits a single "
+            r"bess mapping, so edit them in the config file$"
+        ),
+    ):
+        _BATTERY_EDITS[edit](store)
+
+    assert store.export_yaml() == held
+    assert store.dirty is False
+    assert path.read_bytes() == on_disk
+
+
+def test_deleting_the_circuit_a_listed_battery_s_feed_names_is_refused(tmp_path: Path) -> None:
+    """A listed battery is YAML's to edit, so its feed is not dropped: the circuit stays."""
+    config: dict[str, object] = yaml.safe_load(PANEL_CONFIG.read_text(encoding="utf-8"))
+    first = config["bess"]
+    assert isinstance(first, dict)
+    first["grid_forming"] = False
+    second = {
+        **first,
+        "serial_number": "SIM-BESS-32T-TANDEMS-002",
+        "relative_position": "IN_PANEL",
+        "feed": "heat_pump_backup",
+    }
+    config["bess"] = [first, second]
+    store = ConfigStore()
+    store.load_from_file(write_config(tmp_path / "panel.yaml", config))
+    held = store.export_yaml()
+
+    with pytest.raises(EditRefused, match=r"bess\[1\]\.feed 'heat_pump_backup' names no circuit"):
+        store.delete_entity("heat_pump_backup")
+
+    assert store.export_yaml() == held
+
+
+def test_the_energy_projection_counts_every_listed_battery(tmp_path: Path) -> None:
+    config: dict[str, object] = yaml.safe_load(PANEL_CONFIG.read_text(encoding="utf-8"))
+    first = config["bess"]
+    assert isinstance(first, dict)
+    first["grid_forming"] = False
+    one = ConfigStore()
+    one.load_from_file(write_config(tmp_path / "one.yaml", config))
+    config["bess"] = [
+        first,
+        {
+            **first,
+            "serial_number": "SIM-BESS-32T-TANDEMS-002",
+            "relative_position": "IN_PANEL",
+            "feed": "heat_pump_backup",
+        },
+    ]
+    two = ConfigStore()
+    two.load_from_file(write_config(tmp_path / "two.yaml", config))
+
+    [one_day] = one.compute_energy_projection("week")[:1]
+    [two_days] = two.compute_energy_projection("week")[:1]
+
+    assert one_day["battery_kwh"] != 0
+    assert two_days["battery_kwh"] == 2 * float(one_day["battery_kwh"])

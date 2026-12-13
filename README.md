@@ -262,7 +262,8 @@ your real usage, or override a specific circuit while keeping the rest on record
 ### Energy Modeling
 
 The modeling view lets you answer "what if" questions about adding solar or battery storage to your panel. Start from a template or a clone of your own panel,
-then add or modify PV and Battery entities to see the projected impact on your grid consumption over historical data.
+then add or modify PV and Battery entities to see the projected impact on your grid consumption over historical data. The model is offered for a panel with no
+battery or one; for a panel with several, the modeling view says it is not offered.
 
 **Typical workflow:**
 
@@ -293,9 +294,10 @@ Add, edit, and delete circuits with specialized editors per type:
 - **EVSE** — charging schedule with presets (Peak Solar, Evening, Night) or custom start/duration, 24-hour visual timeline
 - **Circuits** — typical power, 24-hour usage profile with presets, HVAC type selector with seasonal power modulation
 
-The dashboard adds one PV circuit per panel, and a panel has one battery. A panel with more than one inverter gives each inverter its own PV circuit in the
-config's YAML, as [Rehearsing a SPAN firmware upgrade](#rehearsing-a-span-firmware-upgrade) shows. Recorder-sourced entities preserve their original panel
-settings (priority, relay behavior) as read-only.
+The dashboard adds one PV circuit per panel and edits one battery. A panel with more than one inverter gives each inverter its own PV circuit in the config's
+YAML, as [Rehearsing a SPAN firmware upgrade](#rehearsing-a-span-firmware-upgrade) shows, and a panel with several batteries lists them there, as
+[Several batteries](#several-batteries) shows; the dashboard then shows how many the YAML lists and edits none of them. Recorder-sourced entities preserve
+their original panel settings (priority, relay behavior) as read-only.
 
 A PV inverter or SPAN Drive the dashboard adds sits on no breaker space: it is a what-if device, which the Model view models and the panel does not publish,
 since a panel publishes only the circuits on its spaces. Give it spaces in the config's YAML to publish it.
@@ -490,11 +492,11 @@ PanelBench publishes the same ids:
 
 A circuit records its number as `circuit_number`, a remote CT its own, and the panel its 16-hex segment as `panel_config.device_id_hex`; the ids follow
 `firmware_version`, a firmware naming no release taking the later shape. A template of a hardware 3.0 capture that keeps its panel's ids, and a clone of
-such a panel, record them as the panel publishes them, and a circuit added in the dashboard takes the lowest number its panel's circuits leave. A MAIN 32 keeps its ids on every release,
-and a config that records no numbers publishes the ids it always has. No capture shows a hardware 3.0 panel's downstream lugs from release 202645, so
-`{serial}-{hex16}-1-21-1` is a guess. Before release 202645 nothing scopes these ids to the panel, as a real panel's own broker needs nothing to, so
-PanelBench refuses to start a panel whose device ids another panel it runs already publishes. The `span-panel` integration carries a panel's entities across
-the change of ids from **v2.3.3** (in pre-release as v2.3.3b1).
+such a panel, record them as the panel publishes them, and a circuit added in the dashboard takes the lowest number its panel's circuits leave. A MAIN 32
+keeps its ids on every release, and a config that records no numbers publishes the ids it always has. No capture shows a hardware 3.0 panel's downstream lugs
+from release 202645, so `{serial}-{hex16}-1-21-1` is a guess. Before release 202645 nothing scopes these ids to the panel, as a real panel's own broker needs
+nothing to, so PanelBench refuses to start a panel whose device ids another panel it runs already publishes. The `span-panel` integration carries a panel's
+entities across the change of ids from **v2.3.3**.
 
 ```yaml
 panel_config:
@@ -507,14 +509,15 @@ circuits:
 ### A battery that takes its own solar
 
 A hybrid battery's own inverter also takes PV, on its DC side, as a Powerwall 3's does. Set `bess.inverter_type: hybrid` and rate its array with
-`bess.pv_array.nameplate_capacity_w`. The array produces by the panel's location and weather, as a PV circuit does, and its production joins `power-flows/pv`
-and the solar the battery's dispatch sees, live and in the Model view; the emitter still dispatches the battery. Without a rating the array produces nothing,
-as a clone writes it, since a panel does not publish one. A clone writes `inverter_type: hybrid` where the emitter's capture reads the panel's battery as
-hybrid: the panel publishes `power-flows/pv`, and nothing but its one battery could bring it solar. An imported definition keeps its own battery's coupling.
-This `hybrid` is the battery's; a PV template's `inverter_type: hybrid` is a grid-forming inverter, which keeps producing off-grid. Off grid the array is not
-yet curtailed to what the panel's load and the battery can take, as PanelBench's PV circuits are not: only the emitter knows which circuits it sheds and
-how much the battery can still charge, so its dispatch is where that belongs. A change to the battery that the running panel cannot take, making it hybrid
-or ac-coupled, or enabling, disabling or replacing it, restarts the panel, since the emitter builds its battery at start.
+`bess.pv_array.nameplate_capacity_w`. The array produces by the panel's location and weather, as a PV circuit does, and its production joins
+`power-flows/pv` and the solar the battery's dispatch sees, live and in the Model view; the emitter still dispatches the battery. Without a rating the
+array produces nothing, as a clone writes it, since a panel does not publish one. Each of [several batteries](#several-batteries) takes its own
+`inverter_type` and `pv_array`. A clone writes `inverter_type: hybrid` where the emitter's capture reads the panel's battery as hybrid: the panel publishes
+`power-flows/pv`, and it has one battery and nothing else that could bring it solar. An imported definition keeps each battery's coupling. This `hybrid` is
+the battery's; a PV template's `inverter_type: hybrid` is a grid-forming inverter, which keeps producing off-grid. Off grid the array is not yet curtailed
+to what the panel's load and the battery can take, as PanelBench's PV circuits are not: only the emitter knows which circuits it sheds and how much the
+battery can still charge, so its dispatch is where that belongs. A change to the battery that the running panel cannot take, making it hybrid or
+ac-coupled, or enabling, disabling or replacing it, restarts the panel, since the emitter builds its battery at start.
 
 ```yaml
 bess:
@@ -522,6 +525,55 @@ bess:
   inverter_type: hybrid
   pv_array:
     nameplate_capacity_w: 7600
+```
+
+### Units behind a connection
+
+A connection that stands for several physical units, such as a battery of several packs behind one set of lugs, publishes how many as its
+`connection/count`. Set `count` on a circuit or on a set of lugs (`lugs.upstream`, `lugs.downstream`), or `unit_count` on a battery. A battery's
+`unit_count` is published by the connection that publishes the battery: the upstream lugs for a battery placed `UPSTREAM`, the default, even one with a
+`feed`, and otherwise the circuit its `feed` names. A `unit_count` on a battery no connection publishes, one placed `IN_PANEL` or `DOWNSTREAM` with no
+`feed`, is refused, and so is one that differs from a `count` its connection states. Both are whole numbers, 0 or more. A circuit or set of lugs with neither
+declares `connection/count` and leaves it unvalued, as real panels do where nothing was commissioned. A clone and an imported definition keep the counts the
+panel publishes.
+
+```yaml
+lugs:
+  upstream:
+    count: 2
+```
+
+### Several batteries
+
+`bess` may list several batteries, each with the keys a single battery's mapping takes. They are configured in the config's YAML: the dashboard edits one
+battery, and on a list it shows how many there are and leaves them as they are. A clone of a panel publishing several batteries writes a list, and is
+refused where the panel also publishes a MID, or a battery with no serial number.
+
+- **Each battery needs its own `serial_number`**, which names its device id. Two batteries that would publish one id are refused, and an imported
+  definition pairs each battery with its settings by serial.
+- **Each battery needs a place of its own.** Two enabled batteries on one connection are refused: two placed `UPSTREAM`, even with a `feed`, two placed
+  `DOWNSTREAM` with no `feed`, or two fed by one circuit.
+- **No battery may form an island.** `ebus-panel-sim` 0.12.0 publishes a MID only beside a single battery, so with more than one enabled battery a config
+  in which any battery forms an island is refused. Set `grid_forming: false` on each battery. A clone writes `grid_forming: false` for each battery its
+  panel publishes no MID under.
+- **The Before/After model is not offered** for a panel with several batteries.
+
+A list holding one enabled battery publishes as that battery's mapping would, MID included. This panel has one battery upstream of it, of two packs, and
+another in the panel, fed by a circuit:
+
+```yaml
+bess:
+  - enabled: true
+    serial_number: SIM-BESS-UP-001
+    relative_position: UPSTREAM
+    grid_forming: false
+    unit_count: 2
+  - enabled: true
+    serial_number: SIM-BESS-IN-002
+    relative_position: IN_PANEL
+    feed: battery_circuit # the id of the circuit feeding it
+    grid_forming: false
+    nameplate_capacity_kwh: 10.0
 ```
 
 ## Environment Variables

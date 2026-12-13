@@ -62,7 +62,13 @@ def _with(path: Path, at: tuple[str | int, ...], value: object) -> dict[str, obj
 @pytest.mark.parametrize(
     ("source", "at", "value", "reason"),
     [
-        (PANEL_CONFIG, ("bess",), "x", r"bess must be a mapping of its settings, not 'x'"),
+        (PANEL_CONFIG, ("bess",), "x", r"bess must be a mapping or a list of mappings, not 'x'"),
+        (
+            PANEL_CONFIG,
+            ("bess",),
+            ["x"],
+            r"bess must be a mapping or a list of mappings, not \['x'\]",
+        ),
         (PANEL_CONFIG, ("pv",), "x", r"pv must be a mapping"),
         (PANEL_CONFIG, ("evse",), 5, r"evse must be a mapping"),
         (PANEL_CONFIG, ("broker",), "x", r"broker must be a mapping"),
@@ -281,6 +287,99 @@ def test_a_battery_feed_naming_no_circuit_is_refused() -> None:
 
     with pytest.raises(ValueError, match=r"bess\.feed 'no_such_circuit' names no circuit"):
         validate_yaml_config(config)
+
+
+# The working panel's first circuit, which a battery placed in the panel takes as its feed.
+_FIRST_CIRCUIT: Final = "master_bedroom_lights"
+
+
+def _counting(
+    unit_count: int, connection: str, count: int, *, enabled: bool = True
+) -> dict[str, object]:
+    """The working panel, its battery counting *unit_count* units and the *connection*
+    naming it (``lugs``, the upstream lugs, or ``circuit``, its feed) counting *count*."""
+    config = _with(PANEL_CONFIG, ("bess", "unit_count"), unit_count)
+    bess = config["bess"]
+    assert isinstance(bess, dict)
+    bess["enabled"] = enabled
+    if connection == "lugs":
+        bess["relative_position"] = "UPSTREAM"
+        config["lugs"] = {"upstream": {"count": count}}
+    else:
+        bess["relative_position"] = "IN_PANEL"
+        bess["feed"] = _FIRST_CIRCUIT
+        circuits = config["circuits"]
+        assert isinstance(circuits, list)
+        assert circuits[0]["id"] == _FIRST_CIRCUIT
+        circuits[0]["count"] = count
+    return config
+
+
+@pytest.mark.parametrize(
+    ("connection", "reason"),
+    [
+        ("lugs", r"bess\.unit_count 2 disagrees with lugs\.upstream\.count 3"),
+        ("circuit", rf"bess\.unit_count 2 disagrees with circuit '{_FIRST_CIRCUIT}' count 3"),
+    ],
+)
+def test_a_unit_count_that_disagrees_with_its_connection_is_refused(
+    connection: str, reason: str
+) -> None:
+    """Both count the units behind the one connection naming the battery, which publishes
+    one ``connection/count``, so picking either would be a guess."""
+    with pytest.raises(ValueError, match=reason):
+        validate_yaml_config(_counting(2, connection, 3))
+
+
+@pytest.mark.parametrize("connection", ["lugs", "circuit"])
+def test_a_unit_count_that_agrees_with_its_connection_loads(connection: str) -> None:
+    validate_yaml_config(_counting(2, connection, 2))
+
+
+@pytest.mark.parametrize("connection", ["lugs", "circuit"])
+def test_a_disabled_battery_s_unit_count_is_checked_against_no_connection(
+    connection: str,
+) -> None:
+    """The panel does not publish it, so no connection names it and its count is the
+    connection's own."""
+    validate_yaml_config(_counting(2, connection, 3, enabled=False))
+
+
+@pytest.mark.parametrize("position", ["IN_PANEL", "DOWNSTREAM"])
+def test_a_unit_count_on_a_battery_no_connection_names_is_refused(position: str) -> None:
+    """The emitter names such a battery from no connection, so its count has nowhere to
+    be published."""
+    config = _with(PANEL_CONFIG, ("bess", "unit_count"), 2)
+    bess = config["bess"]
+    assert isinstance(bess, dict)
+    bess["relative_position"] = position
+
+    with pytest.raises(
+        ValueError, match=rf"bess\.unit_count .* a battery placed {position} with no feed"
+    ):
+        validate_yaml_config(config)
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, 2.0, True, "2", None], ids=repr)
+@pytest.mark.parametrize(
+    ("source", "at", "where"),
+    [
+        (_MLO_48, ("lugs", "upstream", "count"), r"lugs\.upstream\.count"),
+        (_MLO_48, ("lugs", "downstream", "count"), r"lugs\.downstream\.count"),
+        (PANEL_CONFIG, ("circuits", 0, "count"), rf"circuit '{_FIRST_CIRCUIT}' count"),
+        (PANEL_CONFIG, ("bess", "unit_count"), r"bess\.unit_count"),
+    ],
+    ids=["upstream lugs", "downstream lugs", "circuit", "battery"],
+)
+def test_a_negative_or_fractional_count_is_refused(
+    source: Path, at: tuple[str | int, ...], where: str, value: object
+) -> None:
+    """``connection/count`` is an integer, published as the config writes it, so a count
+    is a whole YAML number of units: never a string, a bool or ``2.0``."""
+    with pytest.raises(
+        ValueError, match=rf"{where} must be a whole number of units, 0 or more, not "
+    ):
+        validate_yaml_config(_with(source, at, value))
 
 
 @pytest.mark.parametrize(

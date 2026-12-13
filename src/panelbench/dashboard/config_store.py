@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from panelbench.panel_secrets import PanelSecretsStore
     from panelbench.scraper import ScrapedPanel
 
+from panelbench.batteries import battery_sections, enabled_batteries, is_battery_list
 from panelbench.clone import update_config_from_scrape
 from panelbench.config_defaults import normalize_config
 from panelbench.config_types import BESSConfigYAML
@@ -145,6 +146,15 @@ _EDITED = "the dashboard's edit"
 
 class EditRefused(ValueError):
     """An edit the panel would not load. The store is as it was before it."""
+
+
+def _listed_batteries_notice(count: int) -> str:
+    """What the dashboard says of a config listing *count* batteries, as its battery
+    card and as the refusal of an edit: a list is edited in YAML, whatever it holds."""
+    return (
+        f"This config lists its batteries in YAML ({count}); the dashboard edits a single "
+        "bess mapping, so edit them in the config file"
+    )
 
 
 def _one_edit[**P, R](
@@ -334,9 +344,14 @@ class ConfigStore:
         return None
 
     # -- BESS config --
+    #
+    # The dashboard edits the one battery a ``bess`` mapping describes. A config listing
+    # its batteries (``batteries``), however many, is edited in YAML: every battery edit
+    # refuses it, leaving it as it is, rather than overwrite the list with one battery.
 
     def get_bess_config(self) -> BESSConfigYAML:
-        """Return the top-level BESS configuration, or empty dict if absent."""
+        """Return the one battery the dashboard edits, or empty dict if absent, or
+        listed in YAML (``has_listed_batteries``)."""
         bess = self._state.get("bess")
         if isinstance(bess, dict):
             # ``_state`` holds the raw YAML mapping; the runtime invariant is
@@ -345,10 +360,32 @@ class ConfigStore:
             return cast("BESSConfigYAML", dict(bess))
         return {}
 
+    def has_listed_batteries(self) -> bool:
+        """Whether the config lists its batteries, which only its YAML edits, however
+        many the list holds; a ``bess`` mapping, or none, the dashboard edits."""
+        return is_battery_list(self._state)
+
+    def get_listed_battery_count(self) -> int:
+        """How many batteries the config lists (``has_listed_batteries``)."""
+        return len(battery_sections(self._state)) if is_battery_list(self._state) else 0
+
     def has_bess(self) -> bool:
-        """Whether a BESS is configured and enabled."""
-        bess = self._state.get("bess")
-        return isinstance(bess, dict) and bool(bess.get("enabled"))
+        """Whether any battery is configured and enabled."""
+        return bool(enabled_batteries(self._state))
+
+    def _edited_battery(self) -> dict[str, object]:
+        """The one battery a dashboard edit changes, enabled where the config has none.
+
+        Raises:
+            EditRefused: the config lists its batteries, which only its YAML edits.
+        """
+        self._refuse_listed_batteries()
+        battery: dict[str, object] = self._state.setdefault("bess", {"enabled": True})
+        return battery
+
+    def _refuse_listed_batteries(self) -> None:
+        if is_battery_list(self._state):
+            raise EditRefused(_listed_batteries_notice(self.get_listed_battery_count()))
 
     @_one_edit
     def update_bess_config(self, data: dict[str, Any]) -> None:
@@ -358,7 +395,7 @@ class ConfigStore:
         ``max_charge_power`` -> ``max_charge_w``,
         ``max_discharge_power`` -> ``max_discharge_w``.
         """
-        bess = self._state.setdefault("bess", {"enabled": True})
+        bess = self._edited_battery()
         field_map = {
             "nameplate_capacity_kwh": "nameplate_capacity_kwh",
             "backup_reserve_pct": "backup_reserve_pct",
@@ -373,6 +410,7 @@ class ConfigStore:
     @_one_edit
     def add_bess(self) -> None:
         """Add a default BESS configuration."""
+        self._refuse_listed_batteries()
         self._state["bess"] = {
             "enabled": True,
             "nameplate_capacity_kwh": 13.5,
@@ -390,6 +428,7 @@ class ConfigStore:
     @_one_edit
     def remove_bess(self) -> None:
         """Remove the BESS configuration."""
+        self._refuse_listed_batteries()
         self._state.pop("bess", None)
         self._dirty = True
 
@@ -871,7 +910,7 @@ class ConfigStore:
     @_one_edit
     def update_bess_active_days(self, days: list[int]) -> None:
         """Write active weekdays into BESS config."""
-        bess = self._state.setdefault("bess", {"enabled": True})
+        bess = self._edited_battery()
         clean = sorted(set(d for d in days if 0 <= d <= 6))
         if clean and len(clean) < 7:
             bess["active_days"] = clean
@@ -1010,7 +1049,7 @@ class ConfigStore:
         valid_modes = ("self-consumption", "custom", "backup-only")
         if mode not in valid_modes:
             raise ValueError(f"Invalid charge mode: {mode!r}")
-        bess = self._state.setdefault("bess", {"enabled": True})
+        bess = self._edited_battery()
         bess["charge_mode"] = mode
         if mode == "custom" and rate_label:
             bess["rate_label"] = rate_label
@@ -1041,7 +1080,7 @@ class ConfigStore:
     @_one_edit
     def update_battery_profile(self, hour_modes: dict[int, str]) -> None:
         """Write per-hour charge/discharge/idle schedule into BESS config."""
-        bess = self._state.setdefault("bess", {"enabled": True})
+        bess = self._edited_battery()
         bess["charge_hours"] = sorted(h for h, m in hour_modes.items() if m == "charge")
         bess["discharge_hours"] = sorted(h for h, m in hour_modes.items() if m == "discharge")
         self._dirty = True
@@ -1175,9 +1214,8 @@ class ConfigStore:
         pv_specs: list[tuple[float, float]] = []  # (nameplate, efficiency)
         battery_specs: list[tuple[float, float, list[int], list[int]]] = []
 
-        # Battery from top-level bess config (not an entity)
-        bess = self.get_bess_config()
-        if bess.get("enabled"):
+        # Each battery from the top-level bess config (not an entity)
+        for bess in enabled_batteries(self._state):
             charge_p = abs(float(bess.get("max_charge_w") or 3500))
             discharge_p = abs(float(bess.get("max_discharge_w") or 3500))
             charge_hrs: list[int] = bess.get("charge_hours") or []

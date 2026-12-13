@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from panelbench.batteries import battery_sections, enabled_batteries, first_enabled_battery
 from panelbench.bess_link import BESS_LINKS, is_bess_link
 from panelbench.circuit import SimulatedCircuit
 from panelbench.clock import SimulationClock
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from ebus_panel_sim import BESSCommunication, BESSDevice
 
     from panelbench.config_types import (
+        BESSConfigYAML,
         CircuitTemplateExtended,
         SimulationConfig,
     )
@@ -66,9 +68,10 @@ class EngineTick:
     circuits: dict[str, float]
     """Signed instant power per circuit, keyed by emitter instance id."""
     bess_link: BESSCommunication
-    """The requested health of the panel's link to its battery."""
-    bess_pv_w: float
-    """What a hybrid battery's own array produces, in watts, positive; 0 for any other."""
+    """The requested health of the panel's link to its batteries."""
+    bess_pv: dict[str, float]
+    """What each enabled battery's own array produces, in watts, positive, keyed by its
+    device id; 0 for one that is not hybrid or has no rated array."""
 
 
 # ---------------------------------------------------------------------------
@@ -819,12 +822,11 @@ class DynamicSimulationEngine:
 
     @property
     def has_battery(self) -> bool:
-        """Whether a BESS is configured per YAML (battery state lives in the emitter,
+        """Whether any battery is enabled per YAML (battery state lives in the emitter,
         but the engine still needs to know whether one was declared for off-grid logic)."""
         if self._config is None:
             return False
-        bess = self._config.get("bess") or {}
-        return bool(bess.get("enabled", False))
+        return bool(enabled_batteries(self._config))
 
     # ------------------------------------------------------------------
     # Public properties & accessors
@@ -1001,43 +1003,56 @@ class DynamicSimulationEngine:
             grid_online=self.grid_online,
             circuits=circuit_powers,
             bess_link=self._bess_link,
-            bess_pv_w=self._hybrid_array_w(self._config, current_time),
+            bess_pv=self._battery_arrays_w(self._config, current_time),
         )
 
-    def _baseline_array_config(
+    def _battery_arrays_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
+        """What each battery *config* enables takes from its own array at *ts*, keyed
+        by its device id (``_hybrid_array_w``)."""
+        from panelbench.emitter_adapter.instance_ids import bess_device_id
+
+        serial = config["panel_config"]["serial_number"]
+        return {
+            bess_device_id(serial, battery): self._hybrid_array_w(battery, ts)
+            for battery in enabled_batteries(config)
+        }
+
+    def _baseline_array_battery(
         self, baseline: Mapping[str, object] | None
     ) -> Mapping[str, object] | None:
-        """The config the Before pass takes a hybrid battery's array from.
+        """The battery the Before pass takes a hybrid battery's array from.
 
-        The baseline's, or the live config's where there is none. A clone writes a
-        hybrid battery with no array rating, since a panel publishes none, so where
-        the baseline's hybrid battery has none and the live one is rated, rating it
-        filled in what the panel has: the Before pass takes the live rating too.
+        The baseline's, or the live config's where there is none; the modeling pass is
+        offered for one battery at most (``_several_batteries``), so it is the first
+        each enables. A clone writes a hybrid battery with no array rating, since a
+        panel publishes none, so where the baseline's hybrid battery has none and the
+        live one is rated, rating it filled in what the panel has: the Before pass
+        takes the live rating too. That rating is the live config's first battery's,
+        whether or not it is enabled now, as a ``bess`` mapping's always was.
         """
         if not baseline:
-            return self._config
-        bess = baseline.get("bess")
-        live = self._config.get("bess") if self._config else None
+            return first_enabled_battery(self._config) if self._config else None
+        bess = first_enabled_battery(baseline)
+        live = next(iter(battery_sections(self._config)), None) if self._config else None
         if (
-            isinstance(bess, dict)
+            bess is not None
             and bess.get("inverter_type") == "hybrid"
             and "pv_array" not in bess
-            and isinstance(live, dict)
+            and live is not None
             and live.get("inverter_type") == "hybrid"
             and "pv_array" in live
         ):
-            return {**baseline, "bess": {**bess, "pv_array": live["pv_array"]}}
-        return baseline
+            return {**bess, "pv_array": live["pv_array"]}
+        return bess
 
-    def _hybrid_array_w(self, config: Mapping[str, object] | None, ts: float) -> float:
-        """What the hybrid battery *config* describes takes from its own array at *ts*,
-        in watts, positive: 0 for a battery that is off, not hybrid, or has no rated
+    def _hybrid_array_w(self, bess: Mapping[str, object] | None, ts: float) -> float:
+        """What the battery *bess* takes from its own array at *ts*, in watts,
+        positive: 0 for no battery, one that is off or not hybrid, or one with no rated
         array."""
         behavior = self._behavior_engine
-        bess = config.get("bess") if config is not None else None
         if (
             behavior is None
-            or not isinstance(bess, dict)
+            or bess is None
             or not bess.get("enabled")
             or bess.get("inverter_type") != "hybrid"
         ):
@@ -1124,6 +1139,11 @@ class DynamicSimulationEngine:
         if not self._config:
             raise SimulationConfigurationError("Configuration not loaded")
 
+        if self._several_batteries():
+            return {
+                "error": "The Before/After model is not offered for a panel with several batteries"
+            }
+
         if not self._recorder or not self._recorder.is_loaded:
             return {"error": "No recorder data available"}
 
@@ -1201,7 +1221,7 @@ class DynamicSimulationEngine:
             inputs_b = self._powers_to_energy_inputs(powers_b)
             # A hybrid battery's own array, booked as the emitter books its PV: in the
             # solar, in what the battery's dispatch sees, and off the grid.
-            array_b = self._hybrid_array_w(self._baseline_array_config(baseline_config), ts)
+            array_b = self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts)
             if before_energy_system is not None:
                 state_b = before_energy_system.tick(ts, inputs_b)
                 pre_grid_before = state_b.grid_power_w
@@ -1229,7 +1249,7 @@ class DynamicSimulationEngine:
             inputs_a = self._powers_to_energy_inputs(powers_a)
 
             state_a = after_energy_system.tick(ts, inputs_a)
-            array_a = self._hybrid_array_w(self._config, ts)
+            array_a = self._hybrid_array_w(first_enabled_battery(self._config), ts)
             batt_after = _bess_dispatch(
                 after_bess,
                 current_time=ts,
@@ -1335,6 +1355,16 @@ class DynamicSimulationEngine:
         for circuit in self._circuits.values():
             circuit._instant_power_w *= multiplier
 
+    def _several_batteries(self) -> bool:
+        """Whether the live config, or the clone-time baseline the Before pass reads,
+        enables more than one battery.
+
+        The modeling pass dispatches one battery, so it is not offered for several:
+        modeling one of them would show numbers no panel produces.
+        """
+        configs = (self._config, self._build_baseline_config())
+        return any(len(enabled_batteries(config)) > 1 for config in configs if config)
+
     def _build_baseline_config(self) -> dict[str, Any] | None:
         """Reconstruct the original config state from panel_source snapshots.
 
@@ -1357,9 +1387,10 @@ class DynamicSimulationEngine:
         if isinstance(snapshots, dict):
             baseline["circuit_templates"] = snapshots
 
-        # Original BESS config (snapshotted at clone time)
+        # Original BESS config (snapshotted at clone time): one battery's mapping, or
+        # the list a clone of several writes.
         original_bess = ps.get("original_bess")
-        if isinstance(original_bess, dict):
+        if isinstance(original_bess, (dict, list)):
             baseline["bess"] = original_bess
         # If no original_bess key exists, BESS was not part of the original
         # clone — baseline has no bess, which is correct.
@@ -1451,12 +1482,13 @@ class DynamicSimulationEngine:
 def _build_modeling_bess(
     config: SimulationConfig | dict[str, Any] | None,
 ) -> BESSDevice | None:
-    """Build a fresh BESSDevice from the YAML ``bess`` block, or None when no
-    BESS is configured. Imported lazily to keep the engine import-light."""
+    """Build a fresh BESSDevice from the battery *config* enables, or None when it
+    enables none. The modeling pass is offered for one battery at most, so it is the
+    first. Imported lazily to keep the engine import-light."""
     if not config:
         return None
-    bess_yaml = config.get("bess") or {}
-    if not (isinstance(bess_yaml, dict) and bess_yaml.get("enabled")):
+    bess_yaml: BESSConfigYAML | None = first_enabled_battery(config)
+    if bess_yaml is None:
         return None
 
     from ebus_panel_sim import BESSConfig, ChargeMode

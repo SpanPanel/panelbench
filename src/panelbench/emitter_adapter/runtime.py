@@ -33,10 +33,12 @@ from ebus_panel_sim import (
     TickInputs,
 )
 
+from panelbench.batteries import is_battery_list
 from panelbench.const import DEFAULT_WIFI_SSID
 from panelbench.emitter_adapter.broker_link import BrokerLink
 from panelbench.emitter_adapter.definition import (
     bess_config,
+    bess_configs,
     build_definition,
     construct_emitter,
 )
@@ -92,10 +94,10 @@ def published_device_ids(engine: DynamicSimulationEngine) -> frozenset[str]:
     return frozenset(d.instance_id for d in build_definition(engine.config).manifest.instances)
 
 
-def bess_config_from_engine(engine: DynamicSimulationEngine) -> BESSConfig | None:
-    """Build the emitter-side BESSConfig from the engine's loaded clone profile.
-    Returns None when the profile has no BESS enabled."""
-    return bess_config(engine.serial_number, engine.config.get("bess") or {})
+def bess_configs_from_engine(engine: DynamicSimulationEngine) -> tuple[BESSConfig, ...]:
+    """The emitter-side BESSConfig of each battery the engine's loaded config enables
+    now, in config order; none when it enables none."""
+    return bess_configs(engine.config)
 
 
 def update_bess_config_live(runtime: CloneRuntime, bess_yaml: BESSConfigYAML) -> bool:
@@ -110,8 +112,12 @@ def update_bess_config_live(runtime: CloneRuntime, bess_yaml: BESSConfigYAML) ->
     was started with, coupled as it was. The emitter builds its batteries at start and
     takes PV only for one it started hybrid, so a battery the change enables,
     disables or renames, or makes hybrid or ac-coupled, needs the panel restarted on
-    the saved config instead.
+    the saved config instead. So does any change to a panel running several
+    batteries, which its YAML lists: *bess_yaml* is the one battery the dashboard
+    edits, and would replace them all.
     """
+    if is_battery_list(runtime.engine.config):
+        return False
     battery = bess_config(runtime.engine.serial_number, bess_yaml)
     hybrid = bess_yaml.get("inverter_type") == "hybrid"
     started = _started_batteries(runtime.manifest)
@@ -275,7 +281,7 @@ async def publish_tick(runtime: CloneRuntime) -> EbusPanelSnapshot:
         evse=_evse_tick_inputs(runtime.engine.config, raw.circuits),
         envelope=_panel_envelope(runtime.engine.config),
         bess_communication=_bess_communication(runtime.engine, raw.bess_link),
-        bess_pv=_bess_pv(runtime, raw.bess_pv_w),
+        bess_pv=_bess_pv(runtime, raw.bess_pv),
     )
     return runtime.emitter.publish_tick(tick)
 
@@ -283,26 +289,24 @@ async def publish_tick(runtime: CloneRuntime) -> EbusPanelSnapshot:
 def _bess_communication(
     engine: DynamicSimulationEngine, link: BESSCommunication
 ) -> dict[str, BESSCommunication]:
-    """The link keyed by the battery the engine's config enables now.
+    """The link keyed by each battery the engine's config enables now: the panel's
+    one requested link health, which each of its batteries reports.
 
     Empty without one, because the emitter refuses a tick that names a battery it
     was not configured with, and a battery left out of the tick reads as ``OK``.
     Keyed from the live config rather than the emitter, so a battery disabled
     mid-run stops receiving the link on the next tick.
     """
-    battery = bess_config_from_engine(engine)
-    return {} if battery is None else {battery.instance_id: link}
+    return {battery.instance_id: link for battery in bess_configs_from_engine(engine)}
 
 
-def _bess_pv(runtime: CloneRuntime, watts: float) -> dict[str, float]:
-    """A hybrid battery's own array production, keyed by the battery the engine's
-    config enables now, where the emitter started that battery hybrid. Empty for any
-    other, which the emitter refuses to give PV, and with none. The engine produces
-    nothing for a battery its config does not make hybrid."""
-    battery = bess_config_from_engine(runtime.engine)
-    if battery is None or not _started_batteries(runtime.manifest).get(battery.instance_id):
-        return {}
-    return {battery.instance_id: watts}
+def _bess_pv(runtime: CloneRuntime, arrays: dict[str, float]) -> dict[str, float]:
+    """Each hybrid battery's own array production, from the engine's *arrays* keyed by
+    each battery its config enables now, where the emitter started that battery
+    hybrid. Empty for any other, which the emitter refuses to give PV, and with none.
+    The engine produces nothing for a battery its config does not make hybrid."""
+    started = _started_batteries(runtime.manifest)
+    return {battery: watts for battery, watts in arrays.items() if started.get(battery)}
 
 
 async def stop_clone(runtime: CloneRuntime, *, graceful: bool = True) -> None:

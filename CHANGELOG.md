@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.10.0 — several batteries, and the units behind a connection
+
+**PanelBench runs on `ebus-panel-sim` 0.12.0, publishes `connection/count` from its config, and emulates a panel with several batteries.**
+
+### Added
+
+- **`count` on a circuit or a set of lugs** publishes how many physical units stand behind that connection, as its `connection/count`.
+- **`unit_count` on a battery** publishes its units on the connection that publishes the battery: the upstream lugs for a battery placed `UPSTREAM`, even
+  one with a `feed`, and otherwise the circuit its `feed` names.
+- **A `count` or `unit_count`** must be a whole number, 0 or more.
+- **A battery's `unit_count` is refused** when no connection publishes the battery, or when it differs from a `count` that connection states.
+- **A clone or an imported definition** keeps the counts its panel publishes.
+- **The generated templates** publish the counts their panels' captures do.
+- **The `bess` section can list several batteries**, configured in the config's YAML, each taking the keys a single battery does.
+- **A `bess` mapping** publishes as before, and a list of one battery publishes as that mapping would.
+- **With several batteries, each needs its own `serial_number`**, which names its device.
+- **Two batteries that would publish one device id are refused.**
+- **Two batteries on one connection are refused**: two placed `UPSTREAM`, two placed `DOWNSTREAM` with no `feed`, or two fed by one circuit.
+- **Several batteries work only where none forms an island**, since `ebus-panel-sim` 0.12.0 publishes a MID only beside a single battery: set
+  `grid_forming: false` on each battery.
+- **The dashboard shows how many batteries a list holds** and refuses to edit them, rather than overwrite the list.
+- **The dashboard's power summary** adds every battery together.
+- **The Before/After model** is offered for a panel with no battery or one, and not for one with several.
+- **An imported definition with several batteries** matches each battery to its settings by serial number.
+- **A clone of a panel with several batteries** writes them as a list.
+- **A clone of a panel with several batteries is refused** where the panel also publishes a MID, or a battery with no serial number.
+
+### Changed
+
+- **PanelBench runs on `ebus-panel-sim` 0.12.0.**
+- **Every circuit and set of lugs now declares `connection/count`**, and leaves it unvalued unless a count is set, as SPAN firmware does.
+
+### Fixed
+
+- **A clone of a panel that publishes no MID under its battery** now publishes none either, where it used to publish one.
+
 ## 2.9.1 — configs live with the app, and each panel keeps its ports
 
 ### Changed

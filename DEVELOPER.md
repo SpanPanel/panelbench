@@ -457,6 +457,7 @@ circuits:
     # SPAN's number for the circuit on hardware 3.0, kept across releases: published as circuit-<n>, then
     # {serial}-{hex16}-1-16-<n> from release 202645; absent, the circuit keeps its hashed id
     circuit_number: int
+    count: int # connection/count, the units behind the circuit: a whole number, 0 or more; else a battery's unit_count, else unvalued
     breaker_rating: int # Per-circuit override (optional)
     pcs_priority:
       int | null # Published as pcs/priority (default: the circuit's position). null records a panel that
@@ -490,7 +491,34 @@ lugs: # Each set of lugs as commissioned, published in its connection node
     feeds_role: str # What the lugs feed where it is not a device of its own
     service_rating_a: int # The utility service rating at a service entrance
     overcurrent_protection_a: int
+    count: int # connection/count, the units behind the lugs: a whole number, 0 or more; else a battery's unit_count, else unvalued
     unvalued: [str]
+
+bess: # One battery's mapping, or a list of them for a panel with several (batteries.py); the dashboard edits a mapping only
+  enabled: bool
+  serial_number: str # Names its device id, <panel serial>-<serial>; with several batteries each needs its own
+  instance_id: str # The id's identifier where no serial_number is set (default: bess)
+  vendor: str # Default: Span
+  product_name: str # Published as info/model (model: takes precedence)
+  part_number: str
+  firmware_version: str
+  relative_position: str # "UPSTREAM" (default) | "IN_PANEL" | "DOWNSTREAM"
+  feed: str # The id, under circuits, of the circuit feeding the battery; an UPSTREAM battery is named by the upstream lugs instead
+  # The units behind the battery, published as the connection/count of the connection naming it
+  # (spec_generator.battery_connection): the upstream lugs for UPSTREAM, else its feed circuit. Refused on a
+  # battery no connection names, or where that connection states another count.
+  unit_count: int
+  # Whether it forms a premises-wiring island, which publishes a MID under it (default: panel_config.islandable,
+  # else true). With more than one enabled battery none may: the emitter publishes a MID only beside a single battery.
+  grid_forming: bool
+  mid_product_name: str # The MID's identity; also mid_firmware_version, mid_hardware_version, mid_serial_number, mid_vendor
+  inverter_type: str # "ac-coupled" (default) | "hybrid", whose inverter also takes pv_array
+  pv_array:
+    nameplate_capacity_w: float
+  # Dispatch: nameplate_capacity_kwh (13.5), max_charge_w and max_discharge_w (3500), charge_efficiency and
+  # discharge_efficiency (0.95), backup_reserve_pct (20), charge_mode ("self-consumption" | "custom" | "backup-only"),
+  # charge_hours, discharge_hours, initial_soe_kwh, rate_label, active_days
+  unvalued: [str] # also mid_unvalued, for its MID
 
 pv: # One inverter's identity, and every inverter's default firmware
   enabled: bool # Publishes a PV device with no PV circuit, one upstream of the panel
@@ -659,11 +687,13 @@ with the target panel, scrapes its MQTT topics, translates the eBus description 
 - The panel's firmware version, so the clone publishes as that SPAN release does
 - The panel's hardware version
 - All circuits: name, tab position, breaker rating (or its absence), relay behavior, priority, PCS priority
+- Each circuit's and set of lugs' `connection/count`, where the panel values it, as `count`
 - Commissioned PV and battery system circuits, recognised by both locks and the inverter or battery they feed, as `commissioned_system`
 - Energy profile mode inferred from device feeds (PV -> producer, BESS -> bidirectional, EVSE -> bidirectional)
 - Energy accumulators seeded from the panel's imported/exported energy values, which the clone's registers carry on from
-- Battery behavior with sensible schedule defaults; the battery's vendor, model, part number, serial and firmware version; its charge and discharge limits from
-  its `info/nominal-power`, else 5 kW per 13.5 kWh; and its MID's own identity
+- Each battery, as one mapping or, for several, a list: behavior with sensible schedule defaults; its vendor, model, part number, serial and firmware
+  version; its charge and discharge limits from its `info/nominal-power`, else 5 kW per 13.5 kWh; and its MID's own identity, or `grid_forming: false` where
+  the panel publishes no MID under it. A panel publishing several batteries is refused where it also publishes a MID, or a battery with no serial number
 - PV nameplate capacity and production profile, and each inverter's vendor, model, serial and firmware version on the circuit that feeds it
 - EVSE night-charging time-of-day profile, and each SPAN Drive's serial and firmware version on the circuit that feeds it
 - The source panel's host in `panel_source`, for on-demand refresh
@@ -743,9 +773,10 @@ The Battery Storage Energy Equipment tracks real state-of-energy by integrating 
 - **Backup reserve**: Normal discharge stops at `backup_reserve_pct` (default 20%); only grid-disconnect emergencies drain to the 5% hard floor
 - **Charge modes**: Custom (hour-based schedule), Solar Generation (tracks PV curve), Solar Excess (surplus after loads)
 - **A hybrid battery's own array**: `bess.inverter_type: hybrid` (default `ac-coupled`), with `bess.pv_array.nameplate_capacity_w`, gives the battery's
-  inverter an array. The engine produces it with the PV circuits' solar model (`RealisticBehaviorEngine.solar_output_w`), and the runtime hands it to the
-  emitter as the battery's `TickInputs.bess_pv`, which the emitter adds to `power-flows/pv`, its dispatch's solar and the grid. The Model view books it the
-  same way. A clone takes the coupling from the emitter's own reading of the tree (`clone._hybrid_batteries`); an import keeps its definition's.
+  inverter an array, each battery its own. The engine produces it with the PV circuits' solar model (`RealisticBehaviorEngine.solar_output_w`), and the
+  runtime hands it to the emitter in `TickInputs.bess_pv`, keyed by the battery's device id, which the emitter adds to `power-flows/pv`, its dispatch's
+  solar and the grid. The Model view books it the same way. A clone takes the coupling from the emitter's own reading of the tree
+  (`clone._hybrid_batteries`); an import keeps its definition's.
 
 ### Energy Accumulation
 

@@ -7,15 +7,17 @@ aggregation, and per-leg current calculation.
 
 ``build_manifest`` is a thin orchestrator: it asks each ``_xxx_instance(s)``
 helper to build its slice of the manifest and concatenates the results.
-Adding a new device class (e.g. MID, second BESS) is a single ``append``
-on the orchestrator and a new helper — no need to touch the rest."""
+Adding a new device class is a single ``append`` on the orchestrator and a
+new helper — no need to touch the rest."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, Literal
 
 from ebus_panel_sim import DeviceInstance, DeviceManifest
 
+from panelbench.batteries import enabled_batteries, first_enabled_battery
 from panelbench.circuit import effective_template
 from panelbench.emitter_adapter import commissioning
 from panelbench.emitter_adapter.instance_ids import (
@@ -49,9 +51,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from panelbench.config_types import (
+        BESSConfigYAML,
         CircuitDefinitionExtended,
         CircuitTemplateExtended,
         EVSEConfigYAML,
+        PanelConfig,
         PVConfigYAML,
         PVInverterYAML,
         SimulationConfig,
@@ -66,10 +70,60 @@ _VALID_RELAY_BEHAVIORS = frozenset({"controllable", "non-controllable", "always-
 
 # What the emitter is given for a circuit whose template records that its panel
 # publishes no breaker rating (`breaker_rating: null`, which a clone writes). The
-# emitter requires one (ebus-panel-sim 0.11.0, `manifest_physics` reads
+# emitter requires one (ebus-panel-sim 0.12.0, `manifest_physics` reads
 # `breaker-rating-a` with `_req_float`), and the circuit lists `breaker/rating` as
 # unvalued, so it is never published.
 _UNPUBLISHED_BREAKER_RATING_A = 20.0
+
+# Where a battery whose section names no `relative_position` sits, as the emitter
+# also places one whose manifest names none (ebus-panel-sim 0.12.0, `manifest_physics`).
+_DEFAULT_BATTERY_POSITION: Final = "UPSTREAM"
+
+
+@dataclass(frozen=True)
+class Connection:
+    """One of the panel's connection points: a set of lugs by its direction, or a
+    circuit by its config ``id``."""
+
+    kind: Literal["lugs", "circuit"]
+    name: str
+
+
+def battery_connection(battery: Mapping[str, object]) -> Connection | None:
+    """The connection that names *battery* on the wire, or None where none does.
+
+    The emitter names a battery from the panel's side (ebus-panel-sim 0.12.0,
+    ``Emitter._build_snapshot_from_tick``). The upstream lugs' ``fed-by-device-id``
+    names one placed ``UPSTREAM``, whatever its ``feed``. Any other is named by the
+    ``feeds-device-id`` of the circuit its ``feed`` names, so nothing names one placed
+    ``IN_PANEL`` or ``DOWNSTREAM`` with no feed. ``clone`` reads a battery's placement
+    back from the same names.
+
+    That connection publishes the battery's ``unit_count`` as its ``connection/count``.
+    """
+    if battery.get("relative_position", _DEFAULT_BATTERY_POSITION) == "UPSTREAM":
+        return Connection("lugs", "upstream")
+    feed = battery.get("feed")
+    return None if feed is None else Connection("circuit", str(feed))
+
+
+def _battery_counts(profile: SimulationConfig) -> dict[Connection, str]:
+    """The ``count`` each connection naming a published battery takes from its
+    ``unit_count``. Validation has made sure the connection states no other, and that
+    no two batteries share one."""
+    counts: dict[Connection, str] = {}
+    for bess in enabled_batteries(profile):
+        unit_count = bess.get("unit_count")
+        connection = battery_connection(bess)
+        if unit_count is not None and connection is not None:
+            counts[connection] = commissioning.wire_value(unit_count)
+    return counts
+
+
+def _counted(counts: Mapping[Connection, str], connection: Connection) -> dict[str, str]:
+    """*connection*'s ``count`` metadata from a battery it names, where it names one."""
+    count = counts.get(connection)
+    return {} if count is None else {"count": count}
 
 
 def normalise_relay_behavior(raw: str) -> str:
@@ -108,9 +162,7 @@ def build_manifest(profile: SimulationConfig) -> DeviceManifest:
         *_circuit_instances(profile),
         *_outside_meter_instances(profile),
     ]
-    bess = _bess_instance(profile)
-    if bess is not None:
-        instances.append(bess)
+    instances.extend(_bess_instance(profile, bess) for bess in enabled_batteries(profile))
     if publishes_pv_devices(panel_variant(profile)):
         instances.extend(_pv_instances(profile))
     instances.extend(_evse_instances(profile))
@@ -158,6 +210,7 @@ def _main_breaker(main_size: int | None) -> dict[str, str]:
 def _lugs_instances(profile: SimulationConfig) -> list[DeviceInstance]:
     upstream_id, downstream_id = lugs_device_ids(profile)
     lugs = profile.get("lugs") or {}
+    counts = _battery_counts(profile)
     # Named after their ids, as SPAN release 202639 names every device it proxies or
     # synthesizes: the captured MAIN 32 publishes its lugs, battery and MID that way.
     # A name on the wire is a $description name only for these, so nothing a person
@@ -169,6 +222,7 @@ def _lugs_instances(profile: SimulationConfig) -> list[DeviceInstance]:
             display_name=device_id,
             metadata={
                 "direction": direction,
+                **_counted(counts, Connection("lugs", direction)),
                 **commissioning.metadata(commissioning.LUGS, section),
                 **commissioning.unvalued_metadata(section.get("unvalued")),
             },
@@ -203,6 +257,7 @@ def _outside_meter_instances(profile: SimulationConfig) -> list[DeviceInstance]:
 
 def _circuit_instances(profile: SimulationConfig) -> list[DeviceInstance]:
     named_by_id = not predates(panel_firmware_version(profile), SPAN_RELEASE_202639)
+    counts = _battery_counts(profile)
     instances: list[DeviceInstance] = []
     published = [c for c in profile.get("circuits") or [] if on_the_panel(c)]
     for idx, c in enumerate(published, start=1):
@@ -287,6 +342,7 @@ def _circuit_instances(profile: SimulationConfig) -> list[DeviceInstance]:
                         {"commissioned-system": commissioned_system} if commissioned_system else {}
                     ),
                     **_solar_role(profile, template),
+                    **_counted(counts, Connection("circuit", str(c["id"]))),
                     **commissioning.metadata(commissioning.CIRCUIT, c),
                     **_shared_with(profile, c),
                     **commissioning.unvalued_metadata(c.get("unvalued"), unpublished),
@@ -345,14 +401,12 @@ def _pcs_priority(circuit: CircuitDefinitionExtended, position: int) -> dict[str
     return {} if priority is None else {"pcs-priority": str(priority)}
 
 
-def _bess_instance(profile: SimulationConfig) -> DeviceInstance | None:
-    bess_cfg = profile.get("bess") or {}
-    if not bess_cfg.get("enabled"):
-        return None
+def _bess_instance(profile: SimulationConfig, bess_cfg: BESSConfigYAML) -> DeviceInstance:
+    """The device one battery the panel publishes is, under its own id, serial and feed."""
     bess_meta: dict[str, str] = {
         "vendor-name": str(bess_cfg.get("vendor", "Span")),
         "nameplate-capacity-kwh": str(bess_cfg.get("nameplate_capacity_kwh", 13.5)),
-        "relative-position": str(bess_cfg.get("relative_position", "UPSTREAM")),
+        "relative-position": str(bess_cfg.get("relative_position", _DEFAULT_BATTERY_POSITION)),
     }
     if "inverter_type" in bess_cfg:
         bess_meta["inverter-type"] = str(bess_cfg["inverter_type"])
@@ -402,9 +456,12 @@ def _mid_instance(profile: SimulationConfig) -> DeviceInstance | None:
 
     Every metadata key is optional to the emitter, so this publishes only what the
     config actually knows rather than inventing identity for a synthesized device.
+
+    A panel has one MID, the first battery's it publishes (``first_enabled_battery``),
+    whose identity keys it reads.
     """
-    bess_cfg = profile.get("bess") or {}
-    if not bess_cfg.get("enabled") or not _bess_is_grid_forming(profile):
+    bess_cfg = first_enabled_battery(profile)
+    if bess_cfg is None or not publishes_mid(profile):
         return None
 
     metadata = {"vendor-name": str(bess_cfg.get("mid_vendor") or bess_cfg.get("vendor", "Span"))}
@@ -748,8 +805,33 @@ def _evse_metadata(
     return metadata
 
 
+def publishes_mid(profile: SimulationConfig) -> bool:
+    """Whether the panel publishes a MID: the first battery it publishes forms a
+    premises-wiring island (``_bess_is_grid_forming``)."""
+    return _bess_is_grid_forming(profile)
+
+
+def battery_forms_island(bess: BESSConfigYAML, panel: PanelConfig) -> bool:
+    """Whether the battery *bess*, in the panel *panel*, forms a premises-wiring island.
+
+    Steps 1 to 3 of ``_bess_is_grid_forming``'s resolution order: its own
+    ``grid_forming`` if it states one, else the panel's ``islandable`` if that is
+    stated, else it does.
+    """
+    if "grid_forming" in bess:
+        return bool(bess["grid_forming"])
+
+    if "islandable" in panel:
+        return bool(panel["islandable"])
+
+    return True
+
+
 def _bess_is_grid_forming(profile: SimulationConfig) -> bool:
     """Whether the battery forms a premises-wiring island — which is what a MID means.
+
+    The battery is the first the panel publishes (``first_enabled_battery``), the one
+    the MID belongs to.
 
     `devices/bess.md` classifies on the capability set rather than on any declared
     type: "a MID `grid` child means premises-segment backup ... neither means no
@@ -790,18 +872,11 @@ def _bess_is_grid_forming(profile: SimulationConfig) -> bool:
     "yes", which the default now covers, and answering "no" for a non-hybrid inverter
     is exactly the reading that made a battery beside AC-coupled solar lose its MID.
     """
-    bess_cfg = profile.get("bess") or {}
-    if not bess_cfg.get("enabled"):
+    bess_cfg = first_enabled_battery(profile)
+    if bess_cfg is None:
         return False
 
-    if "grid_forming" in bess_cfg:
-        return bool(bess_cfg["grid_forming"])
-
-    panel_cfg = profile["panel_config"]
-    if "islandable" in panel_cfg:
-        return bool(panel_cfg["islandable"])
-
-    return True
+    return battery_forms_island(bess_cfg, profile["panel_config"])
 
 
 def _islandable(profile: SimulationConfig) -> bool:

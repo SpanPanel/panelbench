@@ -37,7 +37,7 @@ where the device hangs rather than its name.
 
 Shrinking this file is not the goal — being right about each line is. Membership
 was audited against the specification and SPAN's r202633 topic reference, and
-what remains is there for six different reasons:
+what remains is there for seven different reasons:
 
   `connection/feeds-device-*` on a mixed-load circuit is *correct* absence, not a
   gap. The catalog omits the triple "when mixed-load with no commissioned
@@ -85,12 +85,16 @@ what remains is there for six different reasons:
   unvalued until they are configured (the captured MAIN 32 on release 202639
   does). These lines leave when the example commissions the limit.
 
-One kind of line has left:
-
-  `connection/count` described a node aggregating several physical units behind
-  one connection point. Nothing here aggregates, and no manifest key or tick input
-  carries a count. Upstream stopped declaring it, so it left by the declaration
-  going away, not by either producer inventing a value.
+  `connection/count` on every circuit and both lugs is commissioning the example
+  does not record either. It counts the physical units behind one connection
+  point. From ebus-panel-sim 0.12.0 circuits and lugs declare it under every
+  variant and publish it only where a definition commissions `count`, as SPAN
+  firmware does: the r202639-c capture declares it on all five circuits and both
+  lugs and values it on one circuit only, the battery's feed. The example
+  commissions no count and PanelBench's import of it carries none. A line leaves
+  when the example commissions a count on that connection. The property left this
+  file once before, when upstream stopped declaring it, and came back when
+  upstream declared it again.
 """
 
 from __future__ import annotations

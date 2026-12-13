@@ -21,6 +21,7 @@ from ebus_panel_sim import load_reference_capture, reference_capture_names
 from panelbench import __main__ as panelbench_main
 from panelbench.config_defaults import normalize_config
 from panelbench.dashboard.config_store import ConfigStore
+from panelbench.emitter_adapter.instance_ids import lugs_device_ids
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.reference_templates import (
     FIRST_TEMPLATE,
@@ -333,3 +334,22 @@ def test_a_hardware_3_template_publishes_its_capture_s_device_ids(name: str) -> 
         i.replace(root, serial, 1) for i, d in tree.items() if d.type in ("circuit", "lugs")
     }
     assert published == expected
+
+
+def test_the_main_16_bess_template_publishes_two_units() -> None:
+    """r202645-g's panel counts two batteries behind its upstream lugs, the connection
+    naming its battery, so the template carries that count and publishes it there."""
+    config = reference_template("r202645-g")
+    lugs = config["lugs"]
+    assert isinstance(lugs, dict)
+    assert lugs["upstream"]["count"] == 2
+
+    typed = cast("SimulationConfig", config)
+    normalize_config(typed, source="test")
+    upstream, _downstream = lugs_device_ids(typed)
+    counted = {
+        i.instance_id: i.metadata["count"]
+        for i in build_manifest(typed).instances
+        if "count" in i.metadata
+    }
+    assert counted == {upstream: "2"}

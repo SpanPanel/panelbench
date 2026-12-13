@@ -9,7 +9,7 @@ cell: a panel definition and the ticks that drive it.
 | `forty_tab_minimal.ticks.yaml` | `examples/forty_tab_minimal.ticks.yaml` |
 
 - **Repository:** `electrification-bus/distribution-enclosure-simulator`
-- **Release:** `v0.11.0`, the version `pyproject.toml` pins (commit `aef75165055ae9b6450a00acaf48a7d80d2926e9`)
+- **Release:** `v0.12.0`, the version `pyproject.toml` pins (commit `38e3d3ec9ec70f3a51875a8a1fd3483a8ab1bb11`)
 
 ## Why only these
 

@@ -5,7 +5,7 @@ behaves. The makeup is read the way PanelBench reads any panel: upstream's
 emitter publishes the definition, and ``clone.translate_panel_tree`` translates
 that tree exactly as it translates a live panel's, so PanelBench keeps one rule
 for reading a panel rather than two. Behaviour comes from the translator's
-defaults. What a published tree does not carry — the battery's dispatch settings
+defaults. What a published tree does not carry — each battery's dispatch settings
 and the load-shed threshold — is then taken from the definition itself.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from ebus_panel_sim import (
@@ -23,14 +24,21 @@ from ebus_panel_sim import (
     load_definition,
 )
 
+from panelbench.batteries import battery_sections
 from panelbench.clone import translate_panel_tree
 from panelbench.emitter_adapter.definition import (
     bess_dispatch_yaml,
     construct_emitter,
     load_shedding_yaml,
 )
+from panelbench.emitter_adapter.instance_ids import bess_device_id
 from panelbench.emitter_adapter.wire_capture import RecordingTransport, discovered_devices
 from panelbench.hardware import published_variant
+
+if TYPE_CHECKING:
+    from ebus_panel_sim import BESSConfig
+
+    from panelbench.config_types import BESSConfigYAML
 
 _SCHEMA_PREFIX = "panel-sim-definition/"
 
@@ -73,11 +81,6 @@ def config_from_definition(definition: PanelDefinition) -> dict[str, object]:
     panels = definition.manifest.of_class("panel")
     if len(panels) != 1:
         raise ValueError(f"a panel definition needs exactly one panel device, found {len(panels)}")
-    if len(definition.bess_configs) > 1:
-        raise ValueError(
-            "PanelBench models one battery per panel; this definition has "
-            f"{len(definition.bess_configs)}"
-        )
     batteries = {i.instance_id for i in definition.manifest.of_class("bess")}
     for battery in definition.bess_configs:
         # Upstream builds a battery from its config alone, so the definition renders
@@ -111,6 +114,40 @@ def _drop_device_numbers(config: dict[str, object]) -> None:
         panel.pop("device_id_hex", None)
 
 
+def _paired_batteries(
+    config: dict[str, object], definition: PanelDefinition
+) -> list[tuple[BESSConfig, BESSConfigYAML]]:
+    """Each of the definition's battery configs, with the battery the translation wrote
+    for the device it configures.
+
+    The one battery a translation writes as a mapping is the definition's one battery.
+    Of several, each is the one its serial names under the definition's panel id, as
+    PanelBench names a battery's device (``bess_device_id``).
+
+    Raises:
+        ValueError: a battery config's battery did not survive translation, so
+            importing it would silently drop the battery.
+    """
+    if not definition.bess_configs:
+        return []
+    bess = config.get("bess")
+    sections = battery_sections(config)
+    if isinstance(bess, dict) and len(definition.bess_configs) == 1:
+        return [(definition.bess_configs[0], sections[0])]
+    [panel] = definition.manifest.of_class("panel")
+    by_id = {bess_device_id(panel.instance_id, section): section for section in sections}
+    paired: list[tuple[BESSConfig, BESSConfigYAML]] = []
+    for battery in definition.bess_configs:
+        section = by_id.get(battery.instance_id)
+        if section is None:
+            raise ValueError(
+                f"the definition's battery {battery.instance_id!r} did not survive "
+                "translation, so importing it would silently drop the battery"
+            )
+        paired.append((battery, section))
+    return paired
+
+
 def _render(definition: PanelDefinition) -> dict[str, bytes]:
     """The retained tree upstream's emitter publishes for *definition*."""
     transport = RecordingTransport()
@@ -121,19 +158,13 @@ def _render(definition: PanelDefinition) -> dict[str, bytes]:
 
 
 def _overlay_emitter_options(config: dict[str, object], definition: PanelDefinition) -> None:
-    if definition.bess_configs:
-        bess = config.get("bess")
-        if not isinstance(bess, dict):
-            raise ValueError(
-                "the definition's battery did not survive translation, so importing it "
-                "would silently drop the battery"
-            )
-        bess.update(bess_dispatch_yaml(definition.bess_configs[0], definition.manifest))
+    for battery, bess in _paired_batteries(config, definition):
+        bess.update(bess_dispatch_yaml(battery, definition.manifest))
         # The definition says what the panel is, so its battery's coupling outranks the
         # one the clone reads from the tree's topology.
-        if any(
-            battery.metadata.get("inverter-type") == "hybrid"
-            for battery in definition.manifest.of_class("bess")
+        if (
+            definition.manifest.get("bess", battery.instance_id).metadata.get("inverter-type")
+            == "hybrid"
         ):
             bess["inverter_type"] = "hybrid"
         else:

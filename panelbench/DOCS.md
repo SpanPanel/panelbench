@@ -76,7 +76,8 @@ specific circuit while keeping the rest on recorded data.
 The modeling view lets you answer "what if" questions about adding solar
 or battery storage to your panel. Clone your real panel, then add or
 modify PV and Battery entities to see the projected impact on your grid
-consumption over historical data.
+consumption over historical data. The model is offered for a panel with
+no battery or one, and not for a panel with several.
 
 **Typical workflow:**
 
@@ -118,9 +119,11 @@ Add, edit, and delete circuits with specialized editors per type:
 - **Circuits** — typical power, 24-hour usage profile with presets,
   HVAC type selector with seasonal power modulation
 
-PV and Battery are singleton types — only one of each can exist per
-panel. Recorder-sourced entities preserve their original panel settings
-(priority, relay behavior) as read-only.
+The dashboard adds one PV circuit per panel and edits one battery. A
+panel with several inverters or several batteries lists them in its
+config's YAML; for several batteries the dashboard shows how many and
+edits none of them. Recorder-sourced entities preserve their original
+panel settings (priority, relay behavior) as read-only.
 
 ### Relay control and load shedding
 
@@ -159,8 +162,7 @@ as the reference MLO 48 it is built from does; read it, and the `ref_`
 templates, with **v2.2.0 or later**. Its tandem-quad is drawn and
 judged correctly from **v2.3.0**. A hardware 3.0 panel publishes the
 device ids a real one does, which change at SPAN release 202645; the
-integration carries its entities across that change from **v2.3.3** (in
-pre-release as v2.3.3b1).
+integration carries its entities across that change from **v2.3.3**.
 
 To emulate a panel before the upgrade to release 202639, clone a
 config from the dashboard, then in the clone's YAML name a 202633
@@ -195,7 +197,25 @@ A panel without a feedthrough module sets `panel_config.feedthrough:
 false`, and on SPAN release 202645 a hardware 3.0 one then publishes no
 downstream lugs. A battery whose own inverter takes solar, as a
 Powerwall 3's does, sets `bess.inverter_type: hybrid` and rates its
-array with `bess.pv_array.nameplate_capacity_w`. The README has both.
+array with `bess.pv_array.nameplate_capacity_w`.
+
+A circuit or set of lugs that stands for several units, such as a
+battery of several packs, publishes how many as its `connection/count`:
+set `count` on the circuit or lugs, or `unit_count` on the battery,
+which the upstream lugs publish for a battery placed `UPSTREAM`, even
+one with a `feed`, and otherwise its feed circuit. A `unit_count` with
+no such connection is refused. Both are whole numbers, 0 or more.
+
+`bess` may list several batteries, configured in YAML. Each needs its
+own `serial_number`, and two on one set of lugs or one feed circuit are
+refused. PanelBench publishes a MID only beside a single battery, so
+with more than one enabled battery a config in which any battery forms
+an island is refused: set `grid_forming: false` on each battery.
+Several batteries work where none forms an island. A clone of a panel
+publishing several batteries writes a list, and is refused where the
+panel also publishes a MID, or a battery with no serial number.
+
+The README has each of these, with examples.
 
 ## Full documentation
 

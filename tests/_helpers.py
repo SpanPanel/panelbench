@@ -24,7 +24,7 @@ from ebus_sdk import DiscoveredDevice
 
 from panelbench.clone import TYPE_PV, translate_panel_tree
 from panelbench.emitter_adapter import runtime as emitter_runtime
-from panelbench.emitter_adapter.runtime import bess_config_from_engine
+from panelbench.emitter_adapter.runtime import bess_configs_from_engine
 from panelbench.emitter_adapter.wire_capture import (
     capture_retained,
     discovered_devices,
@@ -200,8 +200,7 @@ async def night_panel(
 
 def discharging_bess_meter(runtime: CloneRuntime, recorder: RecordingTransport) -> float:
     """The BESS meter's `active-power` of a `night_panel`, whose battery is discharging."""
-    battery = bess_config_from_engine(runtime.engine)
-    assert battery is not None
+    [battery] = bess_configs_from_engine(runtime.engine)
 
     meter = float(published(recorder, battery.instance_id, "meter/active-power"))
     flow = float(published(recorder, runtime.engine.serial_number, "power-flows/battery"))

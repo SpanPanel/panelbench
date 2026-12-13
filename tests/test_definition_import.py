@@ -114,13 +114,61 @@ def test_the_shed_threshold_comes_from_the_definition() -> None:
     assert panel["soc_shed_threshold"] == 37.0
 
 
-def test_two_batteries_are_refused() -> None:
-    definition = _definition()
-    first = definition.bess_configs[0]
-    second = dataclasses.replace(first, instance_id="second-bess")
+def _two_battery_definition() -> PanelDefinition:
+    """The shipped panel's, with a second battery in the panel fed by its own circuit.
 
-    with pytest.raises(ValueError, match="one battery per panel"):
-        config_from_definition(dataclasses.replace(definition, bess_configs=(first, second)))
+    The first forms no island, as a panel publishing several batteries publishes no MID.
+    """
+    config = panel_config()
+    first = config.get("bess")
+    assert isinstance(first, dict)
+    first["grid_forming"] = False
+    second = {
+        **first,
+        "serial_number": "SIM-BESS-32T-TANDEMS-002",
+        "relative_position": "IN_PANEL",
+        "feed": "heat_pump_backup",
+    }
+    config["bess"] = [first, second]
+    return build_definition(config)
+
+
+def test_a_definition_of_two_batteries_imports_a_list_each_with_its_own_dispatch() -> None:
+    definition = _two_battery_definition()
+    first, second = definition.bess_configs
+    batteries = (
+        dataclasses.replace(first, max_charge_w=1111.0),
+        dataclasses.replace(second, max_charge_w=2222.0),
+    )
+
+    imported = config_from_definition(dataclasses.replace(definition, bess_configs=batteries))
+
+    bess = imported["bess"]
+    assert isinstance(bess, list)
+    assert [(b["serial_number"], b["max_charge_w"]) for b in bess] == [
+        ("SIM-BESS-32T-TANDEMS-001", 1111.0),
+        ("SIM-BESS-32T-TANDEMS-002", 2222.0),
+    ]
+    validate_yaml_config(imported)
+
+
+def test_two_batteries_in_reverse_order_take_each_its_own_dispatch() -> None:
+    """A battery config is paired with the battery its id names, not its place."""
+    definition = _two_battery_definition()
+    first, second = definition.bess_configs
+    batteries = (
+        dataclasses.replace(second, max_charge_w=2222.0),
+        dataclasses.replace(first, max_charge_w=1111.0),
+    )
+
+    imported = config_from_definition(dataclasses.replace(definition, bess_configs=batteries))
+
+    bess = imported["bess"]
+    assert isinstance(bess, list)
+    assert {b["serial_number"]: b["max_charge_w"] for b in bess} == {
+        "SIM-BESS-32T-TANDEMS-001": 1111.0,
+        "SIM-BESS-32T-TANDEMS-002": 2222.0,
+    }
 
 
 def test_a_battery_config_naming_no_battery_device_is_refused() -> None:
