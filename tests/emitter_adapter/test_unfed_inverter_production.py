@@ -10,9 +10,12 @@ shows where it appears: in ``power-flows/pv``, negative while producing, and in
 ``grid`` and ``site``, while the upstream lugs carry only the panel's own circuits
 (lugs 1789.5 W against circuits drawing 2098.5 W less 315.8 W at the downstream lugs,
 with ``pv`` -1560 W). The inverters themselves publish only their ``info``. The
-``power-flows`` frame is the specification's (``capabilities/power-flows.md`` at the
-pinned commit, lines 27-41): ``pv`` negative while producing, and the four flows sum
-to zero.
+``power-flows`` frame is the specification's, at the pinned ``synced_commit`` 7ee7ca93:
+``capabilities/power-flows.md:26``, ``pv`` negative while producing;
+``capabilities/power-flows.md:24``, ``grid`` positive while exporting;
+``capabilities/power-flows.md:39-42``, the four flows sum to zero; and
+``capabilities/power-flows.md:63``, with a DER upstream of the lugs they measure the
+panel's side of it while ``grid`` measures the utility's.
 """
 
 from __future__ import annotations

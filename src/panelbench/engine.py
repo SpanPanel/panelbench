@@ -975,6 +975,10 @@ class DynamicSimulationEngine:
             circuits: dict[str, float]  — keyed by emitter instance_id (UUID),
                                           value is signed instant_power_w
             bess_link: the requested battery link health
+            bess_pv: dict[str, float]  — what each enabled battery's own array
+                                         produces, keyed by its device id
+            pv: dict[str, float]  — what each inverter no circuit feeds
+                                    produces, keyed by its device id
 
         The simulator no longer constructs panel-level fields, energy
         accumulators, or device snapshots — the emitter does that work."""
@@ -1008,20 +1012,18 @@ class DynamicSimulationEngine:
             circuits=circuit_powers,
             bess_link=self._bess_link,
             bess_pv=self._battery_arrays_w(self._config, current_time),
-            pv=self._unfed_inverters_w(self._config, current_time),
+            pv=self._unfed_inverters_w(unfed_inverter_ratings(self._config), current_time),
         )
 
-    def _unfed_inverters_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
+    def _unfed_inverters_w(self, ratings: Mapping[str, float], ts: float) -> dict[str, float]:
         """What each inverter no circuit feeds produces at *ts*, keyed by its device id:
-        by the rating its device publishes, the panel's location and weather, as a PV
-        circuit's array produces (``unfed_inverter_ratings``)."""
+        by its rating in *ratings*, the one its device publishes
+        (``unfed_inverter_ratings``), and the panel's location and weather, as a PV
+        circuit's array produces."""
         behavior = self._behavior_engine
         if behavior is None:
             raise SimulationConfigurationError("The engine is not initialised")
-        return {
-            device: behavior.solar_output_w(rating, ts)
-            for device, rating in unfed_inverter_ratings(config).items()
-        }
+        return {device: behavior.solar_output_w(rating, ts) for device, rating in ratings.items()}
 
     def _battery_arrays_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
         """What each battery *config* enables takes from its own array at *ts*, keyed
@@ -1217,6 +1219,9 @@ class DynamicSimulationEngine:
         before_bess = _build_modeling_bess(baseline_config or self._config)
         after_bess = _build_modeling_bess(self._config)
 
+        # The inverters no circuit feeds, rated once: no edit changes them during a run.
+        unfed_ratings = unfed_inverter_ratings(self._config)
+
         # Result arrays
         site_power_arr: list[float] = []
         grid_power_arr: list[float] = []
@@ -1240,7 +1245,7 @@ class DynamicSimulationEngine:
             # in what the battery's dispatch sees, and off the grid. A hybrid battery's
             # own array, and what the inverters no circuit feeds produce, in both passes
             # alike: those inverters are the panel's, which no dashboard edit changes.
-            unfed = sum(self._unfed_inverters_w(self._config, ts).values())
+            unfed = sum(self._unfed_inverters_w(unfed_ratings, ts).values())
             uncircuited_b = (
                 self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts) + unfed
             )
