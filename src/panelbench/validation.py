@@ -1009,10 +1009,10 @@ def validate_connection_counts(config_data: Mapping[str, object]) -> None:
     the panel does not publish is named by none, so its ``unit_count`` is not checked
     against one.
 
-    The connection naming a battery names one, so two published batteries named by the
-    same connection are refused first: the panel would name only the last, and their
-    counts would land on one connection. *config_data*'s circuits and lugs have already
-    passed validation.
+    A connection stands for one battery, so two published batteries on the same one are
+    refused first (``_refuse_shared_connections``): the panel would name only the last,
+    and their counts would land on one connection. *config_data*'s circuits and lugs
+    have already passed validation.
     """
     _refuse_shared_connections(config_data)
     stated: dict[Connection, tuple[str, int]] = {}
@@ -1036,19 +1036,33 @@ def validate_connection_counts(config_data: Mapping[str, object]) -> None:
 
 
 def _refuse_shared_connections(config_data: Mapping[str, object]) -> None:
-    """Refuse two published batteries named by one connection, naming both."""
-    named: dict[Connection, str] = {}
+    """Refuse two published batteries on one connection, naming both and it.
+
+    A battery is on the connection naming it (``battery_connection``), and one placed
+    ``DOWNSTREAM`` with no feed is on the downstream lugs, though the emitter names it
+    from none: a lugs connection stands for one battery either way.
+    """
+    placed: dict[Connection, str] = {}
     for where, bess in named_batteries(config_data):
-        connection = battery_connection(bess) if bess.get("enabled") else None
+        connection = _battery_place(bess) if bess.get("enabled") else None
         if connection is None:
             continue
-        if connection in named:
+        if connection in placed:
             raise ValueError(
-                f"{named[connection]} and {where} are both named by "
-                f"{_connection_name(connection)}, which names one battery: place one "
-                "elsewhere, or feed it from a circuit of its own"
+                f"{placed[connection]} and {where} are both on "
+                f"{_connection_name(connection)}: a connection stands for one battery, so "
+                "place one elsewhere, or feed it from a circuit of its own"
             )
-        named[connection] = where
+        placed[connection] = where
+
+
+def _battery_place(bess: Mapping[str, object]) -> Connection | None:
+    """The connection *bess* is on: the one naming it, else the downstream lugs for one
+    placed there with no feed; None for one in the panel with no feed."""
+    connection = battery_connection(bess)
+    if connection is None and bess.get("relative_position") == "DOWNSTREAM":
+        return Connection("lugs", "downstream")
+    return connection
 
 
 def _connection_name(connection: Connection) -> str:

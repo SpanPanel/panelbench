@@ -211,6 +211,46 @@ def test_two_batteries_on_one_lugs_are_refused(second: dict[str, str], connectio
         validate_yaml_config(config)
 
 
+def _downstream_unfed(battery: BESSConfigYAML) -> None:
+    battery["relative_position"] = "DOWNSTREAM"
+    battery.pop("feed", None)
+
+
+def test_two_unfed_batteries_on_the_downstream_lugs_are_refused() -> None:
+    """Review Focus 2: a lugs connection stands for one battery. The emitter names
+    neither from the downstream lugs, but both hang from them."""
+    config = _two_batteries()
+    for battery in battery_sections(config):
+        _downstream_unfed(battery)
+
+    with pytest.raises(
+        ValueError,
+        match=r"bess\[0\] and bess\[1\] are both on the downstream lugs: a connection stands "
+        r"for one battery",
+    ):
+        validate_yaml_config(config)
+
+
+@pytest.mark.asyncio
+async def test_one_unfed_battery_on_the_downstream_lugs_is_accepted(tmp_path: Path) -> None:
+    """Beside a battery fed by a circuit of its own, as alone."""
+    config = _two_batteries()
+    first, _ = battery_sections(config)
+    _downstream_unfed(first)
+    validate_yaml_config(config)
+    alone = panel_config()
+    _downstream_unfed(_first(alone))
+    validate_yaml_config(alone)
+
+    devices = discovered_devices(
+        await capture_retained(write_config(tmp_path / "two.yaml", config))
+    )
+
+    assert {i for i, d in devices.items() if _type(d) == TYPE_BESS} == {
+        bess_device_id(_serial(config), battery) for battery in battery_sections(config)
+    }
+
+
 def test_two_batteries_on_one_feed_circuit_are_refused() -> None:
     config = _two_batteries()
     first, _ = battery_sections(config)
