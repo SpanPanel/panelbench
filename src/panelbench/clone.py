@@ -374,8 +374,10 @@ def translate_panel_tree(
     if published != inferred:
         config["variant"] = published
 
-    # Build top-level BESS config (only when a battery is actually connected)
+    # Build top-level BESS config (only when a battery is actually connected): one
+    # battery's mapping, as every config has always written it, or a list of several.
     mid_nodes = _devices_of_type(devices, panel_device_id, TYPE_MID)
+    batteries: list[dict[str, object]] = []
     for bess_id in bess_nodes:
         bess_cfg = _build_bess_config(
             devices, panel_device_id, bess_id, mid_nodes, circuit_nodes, unvalued, keys
@@ -383,7 +385,11 @@ def translate_panel_tree(
         if bess_cfg is not None:
             if bess_id in _hybrid_batteries(reading):
                 bess_cfg["inverter_type"] = "hybrid"
-            config["bess"] = bess_cfg
+            batteries.append(bess_cfg)
+    if len(batteries) == 1:
+        config["bess"] = batteries[0]
+    elif batteries:
+        config["bess"] = batteries
 
     if host is not None:
         panel_source: dict[str, object] = {
@@ -1298,7 +1304,8 @@ def _build_bess_config(
     unvalued: Mapping[str, list[str]],
     keys: Mapping[str, str],
 ) -> dict[str, object] | None:
-    """Build top-level bess config from scraped BESS node properties.
+    """Build one battery's config, a ``bess`` section or an entry of it, from scraped
+    BESS node properties.
 
     Returns ``None`` when the BESS node is an empty slot (no battery
     connected) — indicated by a zero nameplate capacity. A battery that publishes no
@@ -1347,6 +1354,11 @@ def _build_bess_config(
         _copy_info(devices, mid, bess, _MID_IDENTITY)
         if unvalued.get(mid):
             bess["mid_unvalued"] = unvalued[mid]
+    else:
+        # A MID under a battery is what says it forms a premises-wiring island
+        # (`devices/bess.md`), and a commissioned battery's config defaults to one, so
+        # a battery the panel publishes no MID under says it forms none.
+        bess["grid_forming"] = False
     if unvalued.get(bess_node_id):
         bess["unvalued"] = unvalued[bess_node_id]
     bess.update(_bess_place(devices, panel_device_id, bess_node_id, circuit_nodes, keys))

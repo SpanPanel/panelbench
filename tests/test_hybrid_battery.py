@@ -355,8 +355,10 @@ async def test_only_a_battery_the_emitter_started_hybrid_is_given_pv(tmp_path: P
     plain, _ = await recorded_panel(write_config(tmp_path / "plain.yaml", panel_config()))
     plain.engine.config["bess"]["inverter_type"] = "hybrid"
     hybrid, _ = await recorded_panel(write_config(tmp_path / "hybrid.yaml", _hybrid()))
-    battery = emitter_runtime.bess_config_from_engine(hybrid.engine)
-    assert battery is not None
+    [plain_battery] = emitter_runtime.bess_configs_from_engine(plain.engine)
+    [battery] = emitter_runtime.bess_configs_from_engine(hybrid.engine)
 
-    assert emitter_runtime._bess_pv(plain, 500.0) == {}
-    assert emitter_runtime._bess_pv(hybrid, 500.0) == {battery.instance_id: 500.0}
+    assert emitter_runtime._bess_pv(plain, {plain_battery.instance_id: 500.0}) == {}
+    assert emitter_runtime._bess_pv(hybrid, {battery.instance_id: 500.0}) == {
+        battery.instance_id: 500.0
+    }

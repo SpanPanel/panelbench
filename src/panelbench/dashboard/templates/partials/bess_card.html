@@ -1,4 +1,12 @@
-{% if bess_config and bess_config.enabled is defined and bess_config.enabled %}
+{% if batteries_in_yaml %}
+{# Several batteries are listed in YAML, which the dashboard does not edit. #}
+<div class="card bess-card">
+  <div class="card-header">
+    <h2>Batteries <span class="badge badge-battery">{{ batteries_in_yaml }} IN YAML</span></h2>
+  </div>
+  <p class="hint" style="padding: 0.5rem 1rem;">Several batteries are configured in YAML. The dashboard edits one battery, so edit them in the config file.</p>
+</div>
+{% elif bess_config and bess_config.enabled is defined and bess_config.enabled %}
 <div class="card bess-card">
   <div class="card-header">
     <h2>Battery (GFE) <span class="badge badge-battery">UPSTREAM LUGS</span></h2>

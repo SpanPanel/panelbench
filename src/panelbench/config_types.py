@@ -169,7 +169,8 @@ class PVArrayYAML(TypedDict):
 
 
 class BESSConfigYAML(TypedDict, total=False):
-    """Top-level BESS configuration in the simulator YAML."""
+    """One battery in the simulator YAML: the ``bess`` section, or an entry of it where
+    it lists a panel's several batteries (``batteries``)."""
 
     enabled: bool
     vendor: str
@@ -426,7 +427,8 @@ class SimulationConfig(TypedDict):
     unmapped_tab_templates: NotRequired[dict[str, CircuitTemplateExtended]]
     tab_synchronizations: NotRequired[list[TabSynchronization]]
     panel_source: NotRequired[PanelSource]
-    bess: NotRequired[BESSConfigYAML | None]
+    # One battery's mapping, or a list of them; read through `batteries`.
+    bess: NotRequired[BESSConfigYAML | list[BESSConfigYAML] | None]
     pv: NotRequired[PVConfigYAML | None]
     evse: NotRequired[EVSEConfigYAML | None]
     broker: NotRequired[BrokerConfigYAML | None]

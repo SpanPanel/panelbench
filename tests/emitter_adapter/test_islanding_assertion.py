@@ -16,7 +16,7 @@ import pytest
 from panelbench.emitter_adapter import runtime as emitter_runtime
 from panelbench.emitter_adapter.runtime import (
     CloneRuntime,
-    bess_config_from_engine,
+    bess_configs_from_engine,
     update_bess_config_live,
 )
 from panelbench.emitter_adapter.wire_capture import recorded_panel
@@ -56,8 +56,7 @@ async def test_an_assertion_is_accepted_while_the_battery_link_is_lost() -> None
     _assert(runtime, "OFF_GRID")
     await emitter_runtime.publish_tick(runtime)
 
-    battery = bess_config_from_engine(runtime.engine)
-    assert battery is not None
+    [battery] = bess_configs_from_engine(runtime.engine)
     assert published(recorder, battery.instance_id, _LINK) == "LOST"
     assert published(recorder, runtime.engine.serial_number, _ASSERTION) == "OFF_GRID"
 
@@ -81,8 +80,7 @@ async def test_a_battery_disabled_mid_run_keeps_its_link_until_the_restart() -> 
     the panel goes on running the battery it started with, its link with it, until
     the caller restarts it on the saved config."""
     runtime, recorder = await recorded_panel(PANEL_CONFIG)
-    battery = bess_config_from_engine(runtime.engine)
-    assert battery is not None
+    [battery] = bess_configs_from_engine(runtime.engine)
     runtime.engine.set_bess_link("LOST")
 
     assert update_bess_config_live(runtime, {"enabled": False}) is False

@@ -253,6 +253,7 @@ def _dashboard_context(request: web.Request) -> dict[str, Any]:
         "panels": _all_panels(request),
         "readonly": _is_readonly(ctx),
         "bess_config": store.get_bess_config(),
+        "batteries_in_yaml": store.get_listed_battery_count(),
         "load_error": ctx.load_error,
         "notice": ctx.take_notice(),
     }
@@ -341,6 +342,7 @@ def _bess_card_context(
     store = _store(request)
     ctx: dict[str, Any] = {
         "bess_config": store.get_bess_config(),
+        "batteries_in_yaml": store.get_listed_battery_count(),
         "bess_editing": editing,
         "readonly": _is_readonly(_ctx(request)),
     }

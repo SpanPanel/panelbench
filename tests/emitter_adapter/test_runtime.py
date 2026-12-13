@@ -14,24 +14,24 @@ from panelbench.emitter_adapter.instance_ids import stable_circuit_uuid
 from panelbench.emitter_adapter.runtime import (
     _evse_tick_inputs,
     _panel_envelope,
-    bess_config_from_engine,
+    bess_configs_from_engine,
 )
 from tests._helpers import panel_config
 
 
-def testbess_config_from_engine_returns_none_when_disabled() -> None:
+def test_bess_configs_from_engine_are_none_when_disabled() -> None:
     engine = MagicMock()
     engine.config = {"panel_config": {"serial_number": "x"}, "bess": {"enabled": False}}
-    assert bess_config_from_engine(engine) is None
+    assert bess_configs_from_engine(engine) == ()
 
 
-def testbess_config_from_engine_returns_none_when_missing() -> None:
+def test_bess_configs_from_engine_are_none_when_missing() -> None:
     engine = MagicMock()
     engine.config = {"panel_config": {"serial_number": "x"}}
-    assert bess_config_from_engine(engine) is None
+    assert bess_configs_from_engine(engine) == ()
 
 
-def testbess_config_from_engine_uses_yaml_values() -> None:
+def test_bess_configs_from_engine_use_yaml_values() -> None:
     engine = MagicMock()
     engine.serial_number = "abc"
     engine.config = {
@@ -49,8 +49,7 @@ def testbess_config_from_engine_uses_yaml_values() -> None:
             "discharge_hours": [18, 19],
         },
     }
-    cfg = bess_config_from_engine(engine)
-    assert cfg is not None
+    [cfg] = bess_configs_from_engine(engine)
     assert cfg.instance_id == "abc-bess"
     assert cfg.nameplate_capacity_kwh == 20.0
     assert cfg.max_charge_w == 5000.0
@@ -59,7 +58,7 @@ def testbess_config_from_engine_uses_yaml_values() -> None:
     assert cfg.discharge_hours == (18, 19)
 
 
-def testbess_config_from_engine_uses_explicit_instance_id() -> None:
+def test_bess_configs_from_engine_use_an_explicit_instance_id() -> None:
     engine = MagicMock()
     engine.serial_number = "abc"
     engine.config = {
@@ -72,8 +71,7 @@ def testbess_config_from_engine_uses_explicit_instance_id() -> None:
             "max_discharge_w": 6000.0,
         },
     }
-    cfg = bess_config_from_engine(engine)
-    assert cfg is not None
+    [cfg] = bess_configs_from_engine(engine)
     assert cfg.instance_id == "abc-bess-0"
 
 

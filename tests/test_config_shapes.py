@@ -62,7 +62,13 @@ def _with(path: Path, at: tuple[str | int, ...], value: object) -> dict[str, obj
 @pytest.mark.parametrize(
     ("source", "at", "value", "reason"),
     [
-        (PANEL_CONFIG, ("bess",), "x", r"bess must be a mapping of its settings, not 'x'"),
+        (PANEL_CONFIG, ("bess",), "x", r"bess must be a mapping or a list of mappings, not 'x'"),
+        (
+            PANEL_CONFIG,
+            ("bess",),
+            ["x"],
+            r"bess must be a mapping or a list of mappings, not \['x'\]",
+        ),
         (PANEL_CONFIG, ("pv",), "x", r"pv must be a mapping"),
         (PANEL_CONFIG, ("evse",), 5, r"evse must be a mapping"),
         (PANEL_CONFIG, ("broker",), "x", r"broker must be a mapping"),

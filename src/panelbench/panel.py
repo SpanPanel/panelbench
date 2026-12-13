@@ -165,26 +165,24 @@ class PanelInstance:
 
     @property
     def soc_percentage(self) -> float | None:
-        snap = self._last_battery()
-        return snap.soe_percentage if snap is not None else None
+        """The panel's batteries' charge together (``_combined_soc_pct``)."""
+        return _combined_soc_pct(self._last_batteries())
 
     @property
     def battery_active_power_w(self) -> float:
-        """Positive = discharging, negative = charging."""
-        snap = self._last_battery()
-        return snap.active_power_w if snap is not None else 0.0
+        """Every battery's active power together. Positive = discharging, negative =
+        charging."""
+        return sum(battery.active_power_w for battery in self._last_batteries())
 
-    def _last_battery(self) -> EbusBatterySnapshot | None:
-        """First battery from the emitter's snapshot (the simulator models a
-        single BESS per panel today). The emitter's Phase 2 reshape pluralised
-        ``snapshot.battery`` into a dict keyed by ``instance_id``; we collapse
-        to the first entry for the simulator's single-BESS world."""
+    def _last_batteries(self) -> list[EbusBatterySnapshot]:
+        """Each battery in the emitter's last snapshot, keyed there by ``instance_id``;
+        none before the first."""
         if self._runtime is None:
-            return None
+            return []
         last = self._runtime.emitter.last_snapshot
         if last is None:
-            return None
-        return next(iter(last.battery.values()), None)
+            return []
+        return list(last.battery.values())
 
     def get_power_summary(self) -> dict[str, Any] | None:
         """Power summary in the legacy shape dashboard / HA-API consumers expect.
@@ -203,25 +201,25 @@ class PanelInstance:
             summary["grid_w"] = round(snap.meter.instant_grid_power_w, 1)
             summary["pv_w"] = round(snap.power_flows.pv or 0.0, 1)
 
-            # Battery is now a dict keyed by instance_id. The simulator models a
-            # single BESS per panel today, so collapse to the first entry. If
-            # multiple natives ever land here, snapshot.power_flows.battery is
-            # the authoritative panel-level aggregate — but the per-device SOC
-            # would still need a policy decision (which one to surface).
-            batt = next(iter(snap.battery.values()), None)
-            if batt is not None:
+            # Battery is a dict keyed by instance_id, one entry per battery the panel
+            # publishes; the summary shows them together.
+            batteries = list(snap.battery.values())
+            if batteries:
                 # Sign flip from emitter → SPAN dashboard convention:
                 # emitter ``active_power_w`` is positive = discharging, negative = charging.
                 # SPAN dashboards / HA-API consumers expect positive = charging
                 # (panel→battery), negative = discharging (battery→panel). See SPAN
                 # hardware sign convention reference in SpanPanel/span#184.
-                summary["battery_w"] = round(-batt.active_power_w, 1)
-                summary["soc_pct"] = (
-                    round(batt.soe_percentage, 1) if batt.soe_percentage is not None else None
-                )
+                summary["battery_w"] = round(-sum(b.active_power_w for b in batteries), 1)
+                soc = _combined_soc_pct(batteries)
+                summary["soc_pct"] = round(soc, 1) if soc is not None else None
                 # What the wire published, which is what a consumer sees; the
-                # engine's own value is only what was asked for.
-                summary["bess_link"] = batt.communication or "OK"
+                # engine's own value is only what was asked for. Each battery
+                # carries the panel's one requested link, so any not OK is it.
+                summary["bess_link"] = next(
+                    (b.communication for b in batteries if b.communication not in (None, "OK")),
+                    "OK",
+                )
             else:
                 summary["battery_w"] = 0.0
                 summary["soc_pct"] = None
@@ -337,3 +335,19 @@ class PanelInstance:
                 await emitter_runtime.publish_tick(self._runtime)
             except Exception:
                 _LOGGER.exception("Tick publish failed for %s", self._engine.serial_number)
+
+
+def _combined_soc_pct(batteries: list[EbusBatterySnapshot]) -> float | None:
+    """The charge of *batteries* together, as a percentage: one battery's own, and
+    several's each weighted by its capacity, or None unless every one reports both."""
+    if len(batteries) == 1:
+        return batteries[0].soe_percentage
+    weighted = [
+        (battery.soe_percentage, battery.nameplate_capacity_kwh)
+        for battery in batteries
+        if battery.soe_percentage is not None and battery.nameplate_capacity_kwh
+    ]
+    if not batteries or len(weighted) != len(batteries):
+        return None
+    capacity = sum(kwh for _, kwh in weighted)
+    return sum(pct * kwh for pct, kwh in weighted) / capacity

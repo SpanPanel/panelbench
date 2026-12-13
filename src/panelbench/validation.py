@@ -16,14 +16,17 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from ebus_panel_sim import EmitterError, SetterRegistry
 
+from panelbench.batteries import named_batteries
 from panelbench.breakers import breaker_misfit, crowded_spaces, crowding
 from panelbench.circuit import effective_settings
 from panelbench.config_defaults import normalize_config
 from panelbench.config_types import PVInverterYAML
 from panelbench.const import SHED_PRIORITIES
+from panelbench.emitter_adapter.instance_ids import bess_device_id
 from panelbench.emitter_adapter.spec_generator import (
     Connection,
     battery_connection,
+    publishes_mid,
     relay_locked,
 )
 from panelbench.firmware import SPAN_RELEASE_202639, panel_firmware_version, predates
@@ -89,6 +92,8 @@ def validate_yaml_config(config_data: Any) -> None:
     validate_unvalued_lists(config_data)
     validate_downstream_lugs(config_data)
     validate_battery_coupling(config_data)
+    validate_battery_ids(config_data)
+    validate_mid_beside_one_battery(config_data)
     validate_connection_counts(config_data)
     # Every check above has established the shape a SimulationConfig has: each
     # section the definition reads is the mapping, list or number its type says.
@@ -862,7 +867,8 @@ def validate_unvalued_lists(config_data: Mapping[str, object]) -> None:
     section("panel_config", config_data.get("panel_config"), "unvalued")
     for index, circuit in enumerate(_listed(config_data.get("circuits"))):
         section(f"circuits[{index}]", circuit, "unvalued", "device_unvalued")
-    section("bess", config_data.get("bess"), "unvalued", "mid_unvalued")
+    for where, battery in named_batteries(config_data):
+        section(where, battery, "unvalued", "mid_unvalued")
     lugs = config_data.get("lugs")
     if isinstance(lugs, dict):
         for direction in ("upstream", "downstream"):
@@ -888,14 +894,14 @@ def validate_downstream_lugs(config_data: dict[str, object]) -> None:
     """
     if publishes_downstream_lugs(config_data):
         return
-    bess = config_data.get("bess")
-    if isinstance(bess, dict) and bess.get("relative_position") == "DOWNSTREAM":
-        raise ValueError(
-            "bess.relative_position DOWNSTREAM places the battery past downstream lugs this "
-            "panel does not publish: from SPAN release 202645 a hardware 3.0 panel with "
-            "panel_config.feedthrough false has none. Place it UPSTREAM or IN_PANEL, or set "
-            "feedthrough to true."
-        )
+    for where, bess in named_batteries(config_data):
+        if bess.get("relative_position") == "DOWNSTREAM":
+            raise ValueError(
+                f"{where}.relative_position DOWNSTREAM places the battery past downstream "
+                "lugs this panel does not publish: from SPAN release 202645 a hardware 3.0 "
+                "panel with panel_config.feedthrough false has none. Place it UPSTREAM or "
+                "IN_PANEL, or set feedthrough to true."
+            )
     lugs = config_data.get("lugs")
     if isinstance(lugs, dict) and "downstream" in lugs:
         raise ValueError(
@@ -909,14 +915,16 @@ _BATTERY_INVERTER_TYPES: Final = ("ac-coupled", "hybrid")
 
 
 def validate_battery_coupling(config_data: dict[str, object]) -> None:
-    """A battery's inverter type, and the array only a hybrid battery's inverter takes."""
-    bess = config_data.get("bess")
-    if not isinstance(bess, dict):
-        return
+    """Each battery's inverter type, and the array only a hybrid battery's inverter takes."""
+    for where, bess in named_batteries(config_data):
+        _validate_one_battery_coupling(where, bess)
+
+
+def _validate_one_battery_coupling(where: str, bess: Mapping[str, object]) -> None:
     inverter_type = bess.get("inverter_type", "ac-coupled")
     if inverter_type not in _BATTERY_INVERTER_TYPES:
         raise ValueError(
-            f"bess.inverter_type must be one of {', '.join(_BATTERY_INVERTER_TYPES)}, "
+            f"{where}.inverter_type must be one of {', '.join(_BATTERY_INVERTER_TYPES)}, "
             f"not {inverter_type!r}"
         )
     if "pv_array" not in bess:
@@ -924,12 +932,12 @@ def validate_battery_coupling(config_data: dict[str, object]) -> None:
     array = bess["pv_array"]
     if inverter_type != "hybrid":
         raise ValueError(
-            "bess.pv_array is the array a hybrid battery's own inverter takes; set "
-            "bess.inverter_type to hybrid, or remove it"
+            f"{where}.pv_array is the array a hybrid battery's own inverter takes; set "
+            f"{where}.inverter_type to hybrid, or remove it"
         )
     if not isinstance(array, dict):
         raise ValueError(
-            f"bess.pv_array must be a section naming nameplate_capacity_w, not {array!r}"
+            f"{where}.pv_array must be a section naming nameplate_capacity_w, not {array!r}"
         )
     nameplate = array.get("nameplate_capacity_w")
     if (
@@ -939,8 +947,52 @@ def validate_battery_coupling(config_data: dict[str, object]) -> None:
         or nameplate < 0
     ):
         raise ValueError(
-            "bess.pv_array.nameplate_capacity_w must be a finite number of watts, 0 or "
+            f"{where}.pv_array.nameplate_capacity_w must be a finite number of watts, 0 or "
             f"more, not {nameplate!r}"
+        )
+
+
+def validate_battery_ids(config_data: Mapping[str, object]) -> None:
+    """Refuse two published batteries under one device id.
+
+    Each battery's id is the panel's serial and its own identifier, its serial or else
+    its ``instance_id`` (``bess_device_id``), so two that name neither, or name the
+    same, would publish two devices on one topic. A battery the panel does not publish
+    takes no id. *config_data*'s panel_config has already passed validation.
+    """
+    panel = config_data.get("panel_config")
+    assert isinstance(panel, dict)
+    serial = str(panel["serial_number"])
+    taken: dict[str, str] = {}
+    for where, bess in named_batteries(config_data):
+        if not bess.get("enabled"):
+            continue
+        device_id = bess_device_id(serial, bess)
+        if device_id in taken:
+            raise ValueError(
+                f"{taken[device_id]} and {where} would both publish the device id "
+                f"{device_id!r}: give each battery its own serial_number"
+            )
+        taken[device_id] = where
+
+
+def validate_mid_beside_one_battery(config_data: Mapping[str, object]) -> None:
+    """Refuse a panel publishing a MID beside several batteries.
+
+    The MID is the child of the first battery the panel publishes. The pinned emitter
+    places a child under the one device of its parent's class a manifest has, and
+    refuses a MID beside several batteries (ebus-panel-sim 0.12.0,
+    ``wire/graph_builder.py``, ``build_graph``), so a panel publishing several
+    publishes no MID: its first battery forms no island. *config_data*'s panel_config
+    and batteries have already passed validation.
+    """
+    batteries = [where for where, bess in named_batteries(config_data) if bess.get("enabled")]
+    if len(batteries) > 1 and publishes_mid(cast("SimulationConfig", config_data)):
+        raise ValueError(
+            f"{len(batteries)} batteries are enabled, and the panel would publish a MID for "
+            f"{batteries[0]}: the emitter publishes a MID only beside a single battery. Set "
+            f"grid_forming: false on the batteries, or, where {batteries[0]} states no "
+            "grid_forming, islandable: false in panel_config."
         )
 
 
@@ -955,8 +1007,14 @@ def validate_connection_counts(config_data: Mapping[str, object]) -> None:
     (``battery_connection``), so it is refused where none names the battery, and where
     that connection states a different count of its own: it publishes one. A battery
     the panel does not publish is named by none, so its ``unit_count`` is not checked
-    against one. *config_data*'s circuits and lugs have already passed validation.
+    against one.
+
+    The connection naming a battery names one, so two published batteries named by the
+    same connection are refused first: the panel would name only the last, and their
+    counts would land on one connection. *config_data*'s circuits and lugs have already
+    passed validation.
     """
+    _refuse_shared_connections(config_data)
     stated: dict[Connection, tuple[str, int]] = {}
     lugs = config_data.get("lugs")
     if isinstance(lugs, dict):
@@ -972,26 +1030,55 @@ def validate_connection_counts(config_data: Mapping[str, object]) -> None:
                 where,
                 _count(where, circuit["count"]),
             )
-    bess = config_data.get("bess")
-    if not isinstance(bess, dict) or "unit_count" not in bess:
-        return
-    unit_count = _count("bess.unit_count", bess["unit_count"])
+    for where, bess in named_batteries(config_data):
+        if "unit_count" in bess:
+            _validate_unit_count(where, bess, stated)
+
+
+def _refuse_shared_connections(config_data: Mapping[str, object]) -> None:
+    """Refuse two published batteries named by one connection, naming both."""
+    named: dict[Connection, str] = {}
+    for where, bess in named_batteries(config_data):
+        connection = battery_connection(bess) if bess.get("enabled") else None
+        if connection is None:
+            continue
+        if connection in named:
+            raise ValueError(
+                f"{named[connection]} and {where} are both named by "
+                f"{_connection_name(connection)}, which names one battery: place one "
+                "elsewhere, or feed it from a circuit of its own"
+            )
+        named[connection] = where
+
+
+def _connection_name(connection: Connection) -> str:
+    if connection.kind == "lugs":
+        return f"the {connection.name} lugs"
+    return f"circuit {connection.name!r}"
+
+
+def _validate_unit_count(
+    where: str, bess: Mapping[str, object], stated: Mapping[Connection, tuple[str, int]]
+) -> None:
+    """One battery's ``unit_count``: a count, on the connection naming it, agreeing with
+    any count that connection states."""
+    unit_count = _count(f"{where}.unit_count", bess["unit_count"])
     if not bess.get("enabled"):
         return
     connection = battery_connection(bess)
     if connection is None:
         raise ValueError(
-            "bess.unit_count is published as the connection/count of the connection "
+            f"{where}.unit_count is published as the connection/count of the connection "
             "naming the battery, and none names a battery placed "
             f"{bess.get('relative_position')} with no feed: set its feed to the circuit "
             "feeding it, or remove unit_count"
         )
     if connection in stated and stated[connection][1] != unit_count:
-        where, count = stated[connection]
+        stated_where, count = stated[connection]
         raise ValueError(
-            f"bess.unit_count {unit_count} disagrees with {where} {count}: both count the "
-            "units behind the one connection naming the battery, which publishes one "
-            "connection/count. Remove one, or set both alike."
+            f"{where}.unit_count {unit_count} disagrees with {stated_where} {count}: both "
+            "count the units behind the one connection naming the battery, which "
+            "publishes one connection/count. Remove one, or set both alike."
         )
 
 
@@ -1004,7 +1091,8 @@ def _count(where: str, value: object) -> int:
 
 
 # Sections a config may leave out or set null, each otherwise a mapping of settings.
-_MAPPING_SECTIONS: Final = ("bess", "pv", "evse", "lugs", "broker")
+# `bess` may also list several batteries (`batteries`), so it is checked on its own.
+_MAPPING_SECTIONS: Final = ("pv", "evse", "lugs", "broker")
 
 
 def validate_section_shapes(config_data: Mapping[str, object]) -> None:
@@ -1017,6 +1105,12 @@ def validate_section_shapes(config_data: Mapping[str, object]) -> None:
         value = config_data.get(section)
         if value is not None and not isinstance(value, dict):
             raise ValueError(f"{section} must be a mapping of its settings, not {value!r}")
+    bess = config_data.get("bess")
+    if bess is not None and not (
+        isinstance(bess, dict)
+        or (isinstance(bess, list) and all(isinstance(entry, dict) for entry in bess))
+    ):
+        raise ValueError(f"bess must be a mapping or a list of mappings, not {bess!r}")
     # Read as a mapping wherever the key is present, so null is no way to leave it out.
     params = config_data.get("simulation_params", {})
     if not isinstance(params, dict):
@@ -1059,35 +1153,40 @@ _BATTERY_HOURS: Final = ("charge_hours", "discharge_hours")
 
 
 def validate_battery_settings(config_data: Mapping[str, object]) -> None:
-    """Refuse a ``bess`` setting that is not the number, or list of hours, it must be."""
-    bess = config_data.get("bess")
-    if not isinstance(bess, dict):
-        return
+    """Refuse a battery setting that is not the number, or list of hours, it must be,
+    on every battery, naming it as ``bess`` or ``bess[<index>]``."""
+    for where, bess in named_batteries(config_data):
+        _validate_one_battery_settings(where, bess, config_data.get("circuits"))
+
+
+def _validate_one_battery_settings(
+    where: str, bess: Mapping[str, object], circuits: object
+) -> None:
     for key in _BATTERY_NUMBERS:
         if key in bess and _as_number(bess[key]) is None:
-            raise ValueError(f"bess.{key} must be a finite number, not {bess[key]!r}")
+            raise ValueError(f"{where}.{key} must be a finite number, not {bess[key]!r}")
     capacity = _as_number(bess.get("nameplate_capacity_kwh", 13.5))
     if capacity is not None and capacity <= 0:
         raise ValueError(
-            "bess.nameplate_capacity_kwh must be above 0, not "
+            f"{where}.nameplate_capacity_kwh must be above 0, not "
             f"{bess['nameplate_capacity_kwh']!r}: a battery's charge is its energy over it"
         )
     discharge = _as_number(bess.get("discharge_efficiency", 0.95))
     if discharge is not None and discharge <= 0:
         raise ValueError(
-            "bess.discharge_efficiency must be above 0, not "
+            f"{where}.discharge_efficiency must be above 0, not "
             f"{bess['discharge_efficiency']!r}: a battery's discharge is divided by it"
         )
     for key in _BATTERY_HOURS:
         hours = bess.get(key, [])
         if not isinstance(hours, list) or not all(_is_whole(hour) for hour in hours):
-            raise ValueError(f"bess.{key} must be a list of hours of the day, not {hours!r}")
+            raise ValueError(f"{where}.{key} must be a list of hours of the day, not {hours!r}")
     if "feed" in bess:
-        _validate_battery_feed(str(bess["feed"]), config_data.get("circuits"))
+        _validate_battery_feed(where, str(bess["feed"]), circuits)
 
 
-def _validate_battery_feed(feed: str, circuits: object) -> None:
-    """Refuse a ``bess.feed`` naming no circuit the panel publishes.
+def _validate_battery_feed(where: str, feed: str, circuits: object) -> None:
+    """Refuse a battery's ``feed`` naming no circuit the panel publishes.
 
     The emitter takes a feed naming nothing as it is, and a circuit on no breaker space
     is a what-if device the panel does not publish, so no battery can hang from it.
@@ -1099,13 +1198,13 @@ def _validate_battery_feed(feed: str, circuits: object) -> None:
     ]
     if not named:
         raise ValueError(
-            f"bess.feed {feed!r} names no circuit: set it to the id of the circuit feeding "
-            "the battery, or remove it for a battery no circuit feeds"
+            f"{where}.feed {feed!r} names no circuit: set it to the id of the circuit "
+            "feeding the battery, or remove it for a battery no circuit feeds"
         )
     if not on_the_panel(named[0]):
         raise ValueError(
-            f"bess.feed names circuit {feed!r}, which sits on no breaker space: a what-if "
-            "device, which the panel does not publish, so no battery hangs from it"
+            f"{where}.feed names circuit {feed!r}, which sits on no breaker space: a "
+            "what-if device, which the panel does not publish, so no battery hangs from it"
         )
 
 
