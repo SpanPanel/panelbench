@@ -1236,9 +1236,14 @@ class DynamicSimulationEngine:
                 use_recorder_baseline=True,
             )
             inputs_b = self._powers_to_energy_inputs(powers_b)
-            # A hybrid battery's own array, booked as the emitter books its PV: in the
-            # solar, in what the battery's dispatch sees, and off the grid.
-            array_b = self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts)
+            # The PV no circuit carries, booked as the emitter books it: in the solar,
+            # in what the battery's dispatch sees, and off the grid. A hybrid battery's
+            # own array, and what the inverters no circuit feeds produce, in both passes
+            # alike: those inverters are the panel's, which no dashboard edit changes.
+            unfed = sum(self._unfed_inverters_w(self._config, ts).values())
+            uncircuited_b = (
+                self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts) + unfed
+            )
             if before_energy_system is not None:
                 state_b = before_energy_system.tick(ts, inputs_b)
                 pre_grid_before = state_b.grid_power_w
@@ -1251,10 +1256,10 @@ class DynamicSimulationEngine:
                 current_time=ts,
                 grid_online=True,
                 load_demand_w=inputs_b.load_demand_w,
-                pv_available_w=inputs_b.pv_available_w + array_b,
+                pv_available_w=inputs_b.pv_available_w + uncircuited_b,
             )
-            grid_before = pre_grid_before - batt_before - array_b
-            pv_before += array_b
+            grid_before = pre_grid_before - batt_before - uncircuited_b
+            pv_before += uncircuited_b
 
             # --- After pass: all current circuits ---
             powers_a = self._collect_circuit_powers_at_ts(
@@ -1266,20 +1271,20 @@ class DynamicSimulationEngine:
             inputs_a = self._powers_to_energy_inputs(powers_a)
 
             state_a = after_energy_system.tick(ts, inputs_a)
-            array_a = self._hybrid_array_w(first_enabled_battery(self._config), ts)
+            uncircuited_a = self._hybrid_array_w(first_enabled_battery(self._config), ts) + unfed
             batt_after = _bess_dispatch(
                 after_bess,
                 current_time=ts,
                 grid_online=True,
                 load_demand_w=inputs_a.load_demand_w,
-                pv_available_w=inputs_a.pv_available_w + array_a,
+                pv_available_w=inputs_a.pv_available_w + uncircuited_a,
             )
-            grid_after = state_a.grid_power_w - batt_after - array_a
+            grid_after = state_a.grid_power_w - batt_after - uncircuited_a
 
             site_power_arr.append(round(grid_before, 1))
             pv_before_arr.append(round(pv_before, 1))
             grid_power_arr.append(round(grid_after, 1))
-            pv_after_arr.append(round(state_a.pv_power_w + array_a, 1))
+            pv_after_arr.append(round(state_a.pv_power_w + uncircuited_a, 1))
             battery_power_arr.append(round(batt_after, 1))
             battery_before_arr.append(round(batt_before, 1))
 

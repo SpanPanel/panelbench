@@ -23,9 +23,11 @@ import pytest
 
 from panelbench.emitter_adapter import runtime as emitter_runtime
 from panelbench.emitter_adapter.wire_capture import recorded_panel
+from panelbench.engine import RealisticBehaviorEngine
 from tests._helpers import panel_config, published, write_config
+from tests.test_hybrid_battery import _modeling
 
-from .test_unfed_inverters import _inverter, _two_unfed, _unfed_panel
+from .test_unfed_inverters import _inverter, _section, _two_unfed, _unfed_panel
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -126,3 +128,32 @@ async def test_unfed_production_is_the_sites_solar_and_not_the_lugs(tmp_path: Pa
     assert sum(flows.values()) == pytest.approx(0.0, abs=2.0)
     assert lugs == pytest.approx(flows["site"], abs=1.0)
     assert flows["grid"] == pytest.approx(-(lugs + flows["battery"] + flows["pv"]), abs=2.0)
+
+
+@pytest.mark.asyncio
+async def test_the_model_view_books_unfed_production_as_the_emitter_does(tmp_path: Path) -> None:
+    """In both passes: the inverters' production joins the solar, the battery's dispatch
+    sees it, and the grid, battery and solar still add up to the panel's load."""
+    off = _two_unfed()
+    _section(off)["enabled"] = False
+    plain = await _modeling(off, tmp_path / "plain")
+    unfed = await _modeling(_two_unfed(), tmp_path / "unfed")
+    sun = RealisticBehaviorEngine(_two_unfed())
+    produced = [
+        round(sun.solar_output_w(11680.0, ts) + sun.solar_output_w(7600.0, ts), 1)
+        for ts in unfed["timestamps"]
+    ]
+    assert any(produced) and not all(produced)
+
+    for pv in ("pv_power_before", "pv_power_after"):
+        added = [round(u - p, 1) for u, p in zip(unfed[pv], plain[pv], strict=True)]
+        assert added == pytest.approx(produced, abs=0.2), pv
+    for grid, battery, pv in (
+        ("site_power", "battery_power_before", "pv_power_before"),
+        ("grid_power", "battery_power", "pv_power_after"),
+    ):
+        loads = [
+            [g + b + s for g, b, s in zip(run[grid], run[battery], run[pv], strict=True)]
+            for run in (plain, unfed)
+        ]
+        assert loads[1] == pytest.approx(loads[0], abs=0.5), grid

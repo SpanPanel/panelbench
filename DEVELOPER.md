@@ -757,7 +757,8 @@ PV circuits use a geographic sine-based model:
 An inverter no circuit feeds has no circuit whose power carries its production. The engine produces it with the same model
 (`RealisticBehaviorEngine.solar_output_w`), by the rating its device publishes (`spec_generator.unfed_inverter_ratings`), and the runtime hands it to the
 emitter in `TickInputs.pv`, keyed by the inverter's device id. The emitter adds it to `power-flows/pv`, its dispatch's solar and the grid, and leaves the
-lugs, the circuits and `site` as they are. An inverter a circuit feeds is never named there, since its circuit's power is its production.
+lugs, the circuits and `site` as they are. An inverter a circuit feeds is never named there, since its circuit's power is its production. The Model view
+books it the same way in both passes, as it does a hybrid battery's array.
 
 ### HVAC Seasonal Modulation
 
