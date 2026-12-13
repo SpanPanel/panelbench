@@ -30,6 +30,7 @@ from panelbench.bess_link import BESS_LINKS, is_bess_link
 from panelbench.circuit import SimulatedCircuit
 from panelbench.clock import SimulationClock
 from panelbench.config_defaults import normalize_config
+from panelbench.emitter_adapter.spec_generator import unfed_inverter_ratings
 from panelbench.exceptions import SimulationConfigurationError
 from panelbench.inverter import template_is_hybrid
 
@@ -72,6 +73,9 @@ class EngineTick:
     bess_pv: dict[str, float]
     """What each enabled battery's own array produces, in watts, positive, keyed by its
     device id; 0 for one that is not hybrid or has no rated array."""
+    pv: dict[str, float]
+    """What each inverter no circuit feeds produces, in watts, positive, keyed by its
+    device id. No circuit's power carries it; a fed inverter's is its circuit's."""
 
 
 # ---------------------------------------------------------------------------
@@ -1004,7 +1008,20 @@ class DynamicSimulationEngine:
             circuits=circuit_powers,
             bess_link=self._bess_link,
             bess_pv=self._battery_arrays_w(self._config, current_time),
+            pv=self._unfed_inverters_w(self._config, current_time),
         )
+
+    def _unfed_inverters_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
+        """What each inverter no circuit feeds produces at *ts*, keyed by its device id:
+        by the rating its device publishes, the panel's location and weather, as a PV
+        circuit's array produces (``unfed_inverter_ratings``)."""
+        behavior = self._behavior_engine
+        if behavior is None:
+            raise SimulationConfigurationError("The engine is not initialised")
+        return {
+            device: behavior.solar_output_w(rating, ts)
+            for device, rating in unfed_inverter_ratings(config).items()
+        }
 
     def _battery_arrays_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
         """What each battery *config* enables takes from its own array at *ts*, keyed

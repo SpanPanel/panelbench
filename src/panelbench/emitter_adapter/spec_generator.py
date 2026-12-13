@@ -163,8 +163,7 @@ def build_manifest(profile: SimulationConfig) -> DeviceManifest:
         *_outside_meter_instances(profile),
     ]
     instances.extend(_bess_instance(profile, bess) for bess in enabled_batteries(profile))
-    if publishes_pv_devices(panel_variant(profile)):
-        instances.extend(_pv_instances(profile))
+    instances.extend(_published_pv_instances(profile))
     instances.extend(_evse_instances(profile))
     mid = _mid_instance(profile)
     if mid is not None:
@@ -637,6 +636,26 @@ def _circuit_firmware(
     if own:
         return str(own)
     return str(section["firmware_version"]) if "firmware_version" in section else None
+
+
+def unfed_inverter_ratings(profile: SimulationConfig) -> dict[str, float]:
+    """The rating of each PV device the panel publishes fed by no circuit, by device id.
+
+    Those are the devices whose production the emitter takes as ``TickInputs.pv``; a
+    fed one's is its circuit's power already. Each is rated as its device publishes
+    ``nominal-power-w``, so an inverter never publishes one rating and produces at
+    another (``pv_rating``).
+    """
+    return {
+        pv.instance_id: float(pv.metadata["nominal-power-w"])
+        for pv in _published_pv_instances(profile)
+        if "feed" not in pv.metadata
+    }
+
+
+def _published_pv_instances(profile: SimulationConfig) -> list[DeviceInstance]:
+    """``_pv_instances`` where the panel's variant publishes PV devices, else none."""
+    return _pv_instances(profile) if publishes_pv_devices(panel_variant(profile)) else []
 
 
 def _pv_instances(profile: SimulationConfig) -> list[DeviceInstance]:
