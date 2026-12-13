@@ -30,6 +30,7 @@ from panelbench.bess_link import BESS_LINKS, is_bess_link
 from panelbench.circuit import SimulatedCircuit
 from panelbench.clock import SimulationClock
 from panelbench.config_defaults import normalize_config
+from panelbench.emitter_adapter.spec_generator import unfed_inverter_ratings
 from panelbench.exceptions import SimulationConfigurationError
 from panelbench.inverter import template_is_hybrid
 
@@ -72,6 +73,9 @@ class EngineTick:
     bess_pv: dict[str, float]
     """What each enabled battery's own array produces, in watts, positive, keyed by its
     device id; 0 for one that is not hybrid or has no rated array."""
+    pv: dict[str, float]
+    """What each inverter no circuit feeds produces, in watts, positive, keyed by its
+    device id. No circuit's power carries it; a fed inverter's is its circuit's."""
 
 
 # ---------------------------------------------------------------------------
@@ -971,6 +975,10 @@ class DynamicSimulationEngine:
             circuits: dict[str, float]  — keyed by emitter instance_id (UUID),
                                           value is signed instant_power_w
             bess_link: the requested battery link health
+            bess_pv: dict[str, float]  — what each enabled battery's own array
+                                         produces, keyed by its device id
+            pv: dict[str, float]  — what each inverter no circuit feeds
+                                    produces, keyed by its device id
 
         The simulator no longer constructs panel-level fields, energy
         accumulators, or device snapshots — the emitter does that work."""
@@ -1004,7 +1012,18 @@ class DynamicSimulationEngine:
             circuits=circuit_powers,
             bess_link=self._bess_link,
             bess_pv=self._battery_arrays_w(self._config, current_time),
+            pv=self._unfed_inverters_w(unfed_inverter_ratings(self._config), current_time),
         )
+
+    def _unfed_inverters_w(self, ratings: Mapping[str, float], ts: float) -> dict[str, float]:
+        """What each inverter no circuit feeds produces at *ts*, keyed by its device id:
+        by its rating in *ratings*, the one its device publishes
+        (``unfed_inverter_ratings``), and the panel's location and weather, as a PV
+        circuit's array produces."""
+        behavior = self._behavior_engine
+        if behavior is None:
+            raise SimulationConfigurationError("The engine is not initialised")
+        return {device: behavior.solar_output_w(rating, ts) for device, rating in ratings.items()}
 
     def _battery_arrays_w(self, config: SimulationConfig, ts: float) -> dict[str, float]:
         """What each battery *config* enables takes from its own array at *ts*, keyed
@@ -1200,6 +1219,9 @@ class DynamicSimulationEngine:
         before_bess = _build_modeling_bess(baseline_config or self._config)
         after_bess = _build_modeling_bess(self._config)
 
+        # The inverters no circuit feeds, rated once: no edit changes them during a run.
+        unfed_ratings = unfed_inverter_ratings(self._config)
+
         # Result arrays
         site_power_arr: list[float] = []
         grid_power_arr: list[float] = []
@@ -1219,9 +1241,14 @@ class DynamicSimulationEngine:
                 use_recorder_baseline=True,
             )
             inputs_b = self._powers_to_energy_inputs(powers_b)
-            # A hybrid battery's own array, booked as the emitter books its PV: in the
-            # solar, in what the battery's dispatch sees, and off the grid.
-            array_b = self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts)
+            # The PV no circuit carries, booked as the emitter books it: in the solar,
+            # in what the battery's dispatch sees, and off the grid. A hybrid battery's
+            # own array, and what the inverters no circuit feeds produce, in both passes
+            # alike: those inverters are the panel's, which no dashboard edit changes.
+            unfed = sum(self._unfed_inverters_w(unfed_ratings, ts).values())
+            uncircuited_b = (
+                self._hybrid_array_w(self._baseline_array_battery(baseline_config), ts) + unfed
+            )
             if before_energy_system is not None:
                 state_b = before_energy_system.tick(ts, inputs_b)
                 pre_grid_before = state_b.grid_power_w
@@ -1234,10 +1261,10 @@ class DynamicSimulationEngine:
                 current_time=ts,
                 grid_online=True,
                 load_demand_w=inputs_b.load_demand_w,
-                pv_available_w=inputs_b.pv_available_w + array_b,
+                pv_available_w=inputs_b.pv_available_w + uncircuited_b,
             )
-            grid_before = pre_grid_before - batt_before - array_b
-            pv_before += array_b
+            grid_before = pre_grid_before - batt_before - uncircuited_b
+            pv_before += uncircuited_b
 
             # --- After pass: all current circuits ---
             powers_a = self._collect_circuit_powers_at_ts(
@@ -1249,20 +1276,20 @@ class DynamicSimulationEngine:
             inputs_a = self._powers_to_energy_inputs(powers_a)
 
             state_a = after_energy_system.tick(ts, inputs_a)
-            array_a = self._hybrid_array_w(first_enabled_battery(self._config), ts)
+            uncircuited_a = self._hybrid_array_w(first_enabled_battery(self._config), ts) + unfed
             batt_after = _bess_dispatch(
                 after_bess,
                 current_time=ts,
                 grid_online=True,
                 load_demand_w=inputs_a.load_demand_w,
-                pv_available_w=inputs_a.pv_available_w + array_a,
+                pv_available_w=inputs_a.pv_available_w + uncircuited_a,
             )
-            grid_after = state_a.grid_power_w - batt_after - array_a
+            grid_after = state_a.grid_power_w - batt_after - uncircuited_a
 
             site_power_arr.append(round(grid_before, 1))
             pv_before_arr.append(round(pv_before, 1))
             grid_power_arr.append(round(grid_after, 1))
-            pv_after_arr.append(round(state_a.pv_power_w + array_a, 1))
+            pv_after_arr.append(round(state_a.pv_power_w + uncircuited_a, 1))
             battery_power_arr.append(round(batt_after, 1))
             battery_before_arr.append(round(batt_before, 1))
 

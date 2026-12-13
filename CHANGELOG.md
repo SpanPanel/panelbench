@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.1 — inverters no circuit feeds produce
+
+### Fixed
+
+- **An inverter no circuit feeds now produces** by its rating, location and weather, into the panel's `power-flows/pv` and its grid flow, so the
+  `ref_MAIN_32_UPSTREAM_PV` and `ref_MAIN_32_CASCADE` templates publish their solar.
+- **The Model view counts the production of inverters no circuit feeds.**
+
 ## 2.10.0 — several batteries, and the units behind a connection
 
 **PanelBench runs on `ebus-panel-sim` 0.12.0, publishes `connection/count` from its config, and emulates a panel with several batteries.**

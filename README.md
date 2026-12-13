@@ -206,7 +206,13 @@ only PV circuit is removed.
 With `inverters` given, the section's own keys describe only an inverter a PV circuit feeds, so on a panel with none they are refused; `firmware_version` stays
 every inverter's default. A panel with one such inverter and no PV circuit may still describe it in the section's own keys, as a clone of a panel before release
 202639 does, and a config naming such a release takes one solar device at most. A clone writes whichever of the two describes the panel. The dashboard shows
-them in a card of their own. Their production is not yet published: the emitter takes solar power from circuits alone.
+them in a card of their own.
+
+Each such inverter produces by its own rating, the panel's location and weather, as a PV circuit does. Its production joins `power-flows/pv` and the solar
+the battery's dispatch sees, live and in the Model view, and leaves through `power-flows/grid`, but the upstream lugs never carry it: the inverter sits
+ahead of them, so they read the panel's own circuits, as on the panel the `ref_MAIN_32_UPSTREAM_PV` template was captured from. The inverter itself
+publishes only its identity and rating. Off grid its production is not yet curtailed to what the panel's load and the battery can take, as a hybrid
+battery's array is not.
 
 ## Running with Docker (Linux only)
 

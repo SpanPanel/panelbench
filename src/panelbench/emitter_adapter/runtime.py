@@ -282,6 +282,7 @@ async def publish_tick(runtime: CloneRuntime) -> EbusPanelSnapshot:
         envelope=_panel_envelope(runtime.engine.config),
         bess_communication=_bess_communication(runtime.engine, raw.bess_link),
         bess_pv=_bess_pv(runtime, raw.bess_pv),
+        pv=raw.pv,
     )
     return runtime.emitter.publish_tick(tick)
 
