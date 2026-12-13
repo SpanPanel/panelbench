@@ -193,6 +193,9 @@ class BESSConfigYAML(TypedDict, total=False):
     firmware_version: str
     relative_position: Literal["UPSTREAM", "DOWNSTREAM", "IN_PANEL"]
     feed: str  # the `id` of the circuit feeding a battery in the panel
+    # How many physical units stand behind the battery, published as the
+    # `connection/count` of the connection that names it (`battery_connection`).
+    unit_count: int
     # Whether the battery's own inverter also takes PV (default ac-coupled); a hybrid's
     # array, if rated, produces into power-flows/pv as the emitter's `bess_pv`.
     inverter_type: Literal["ac-coupled", "hybrid"]
@@ -268,6 +271,7 @@ class LugsConfigYAML(TypedDict, total=False):
     backed_up: BackedUp
     service_rating_a: int  # the utility service rating at a service entrance
     overcurrent_protection_a: int
+    count: int  # connection/count: the units behind the lugs, such as a battery's
     unvalued: list[str]
 
 
@@ -378,6 +382,7 @@ class CircuitDefinitionExtended(CircuitDefinition, total=False):
     protection_functions: str  # breaker/protection-functions
     feeds_role: str  # connection/feeds-role: what it feeds where that is no device
     backed_up: BackedUp  # connection/backed-up
+    count: int  # connection/count: the units behind it, such as a battery's
     # The `id`s of the circuits sharing its meter and relay, as circuits sharing one
     # breaker space do.
     shared_with: list[str]

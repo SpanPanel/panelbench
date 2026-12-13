@@ -8,9 +8,9 @@ the shape of each value, an integer or the same number of decimal places, never 
 negative zero; the value itself where it is commissioning rather than a reading
 (``COMPARED_BY_VALUE``); and the sign of each power of a watt or more.
 
-Three things may differ, because they differ between any two moments of one panel
-or between any panel and its masked capture: time-varying magnitudes, masked
-identifiers, and ``connection/count``, which nothing models.
+Two things may differ, because they differ between any two moments of one panel or
+between any panel and its masked capture: time-varying magnitudes and masked
+identifiers.
 
 Devices are aligned by role, never by id, because a reproduction's ids are its own.
 A circuit by its spaces and name, a circuit without spaces (a meter outside the
@@ -31,9 +31,6 @@ from typing import Final
 
 from ebus_panel_sim.capture import Device, Tree, tree_from_retained
 
-NOT_COMPARED: Final = frozenset({"connection/count"})
-"""Declared by a SPAN panel and modelled by nothing: the units aggregated behind a node."""
-
 COMPARED_BY_VALUE: Final = frozenset(
     {
         "breaker/poles",
@@ -41,6 +38,7 @@ COMPARED_BY_VALUE: Final = frozenset(
         "config/max-charge-current",
         "config/user-max-charge-current",
         "connection/backed-up",
+        "connection/count",
         "connection/feeds-role",
         "connection/overcurrent-protection",
         "connection/service-rating",
@@ -208,13 +206,10 @@ def device_differences(captured: Device, published: Device) -> list[str]:
             out.append(f"node {node} type")
         decl_c, decl_p = _declarations(nodes_c[node]), _declarations(nodes_p[node])
         for key in sorted(set(decl_c) ^ set(decl_p)):
-            if f"{node}/{key}" not in NOT_COMPARED:
-                where = "capture" if key in decl_c else "reproduction"
-                out.append(f"{node}/{key}: declared only by the {where}")
+            where = "capture" if key in decl_c else "reproduction"
+            out.append(f"{node}/{key}: declared only by the {where}")
         for key in sorted(set(decl_c) & set(decl_p)):
             path = f"{node}/{key}"
-            if path in NOT_COMPARED:
-                continue
             out.extend(
                 f"{path} {attribute}: {decl_c[key].get(attribute)!r} vs "
                 f"{decl_p[key].get(attribute)!r}"

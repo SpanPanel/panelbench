@@ -110,6 +110,7 @@ LUGS: Final = (
         "overcurrent-protection-a",
         _whole,
     ),
+    Fact("connection/count", "count", "count", _whole),
 )
 """One set of lugs, kept in ``lugs.upstream`` or ``lugs.downstream``."""
 
@@ -121,6 +122,7 @@ CIRCUIT: Final = (
     Fact("breaker/protection-functions", "protection_functions", "protection-functions"),
     Fact("connection/feeds-role", "feeds_role", "feeds-role"),
     Fact("connection/backed-up", "backed_up", "backed-up"),
+    Fact("connection/count", "count", "count", _whole),
 )
 """A circuit, kept on its circuit definition."""
 

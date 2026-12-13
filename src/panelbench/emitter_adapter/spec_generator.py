@@ -12,7 +12,8 @@ on the orchestrator and a new helper — no need to touch the rest."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, Literal
 
 from ebus_panel_sim import DeviceInstance, DeviceManifest
 
@@ -70,6 +71,54 @@ _VALID_RELAY_BEHAVIORS = frozenset({"controllable", "non-controllable", "always-
 # `breaker-rating-a` with `_req_float`), and the circuit lists `breaker/rating` as
 # unvalued, so it is never published.
 _UNPUBLISHED_BREAKER_RATING_A = 20.0
+
+# Where a battery whose section names no `relative_position` sits, as the emitter
+# also places one whose manifest names none (ebus-panel-sim 0.12.0, `manifest_physics`).
+_DEFAULT_BATTERY_POSITION: Final = "UPSTREAM"
+
+
+@dataclass(frozen=True)
+class Connection:
+    """One of the panel's connection points: a set of lugs by its direction, or a
+    circuit by its config ``id``."""
+
+    kind: Literal["lugs", "circuit"]
+    name: str
+
+
+def battery_connection(battery: Mapping[str, object]) -> Connection | None:
+    """The connection that names *battery* on the wire, or None where none does.
+
+    The emitter names a battery from the panel's side (ebus-panel-sim 0.12.0,
+    ``Emitter._build_snapshot_from_tick``). The upstream lugs' ``fed-by-device-id``
+    names one placed ``UPSTREAM``, whatever its ``feed``. Any other is named by the
+    ``feeds-device-id`` of the circuit its ``feed`` names, so nothing names one placed
+    ``IN_PANEL`` or ``DOWNSTREAM`` with no feed. ``clone`` reads a battery's placement
+    back from the same names.
+
+    That connection publishes the battery's ``unit_count`` as its ``connection/count``.
+    """
+    if battery.get("relative_position", _DEFAULT_BATTERY_POSITION) == "UPSTREAM":
+        return Connection("lugs", "upstream")
+    feed = battery.get("feed")
+    return None if feed is None else Connection("circuit", str(feed))
+
+
+def _battery_counts(profile: SimulationConfig) -> dict[Connection, str]:
+    """The ``count`` each connection naming a published battery takes from its
+    ``unit_count``. Validation has made sure the connection states no other."""
+    bess = profile.get("bess") or {}
+    unit_count = bess.get("unit_count")
+    if not bess.get("enabled") or unit_count is None:
+        return {}
+    connection = battery_connection(bess)
+    return {} if connection is None else {connection: commissioning.wire_value(unit_count)}
+
+
+def _counted(counts: Mapping[Connection, str], connection: Connection) -> dict[str, str]:
+    """*connection*'s ``count`` metadata from a battery it names, where it names one."""
+    count = counts.get(connection)
+    return {} if count is None else {"count": count}
 
 
 def normalise_relay_behavior(raw: str) -> str:
@@ -158,6 +207,7 @@ def _main_breaker(main_size: int | None) -> dict[str, str]:
 def _lugs_instances(profile: SimulationConfig) -> list[DeviceInstance]:
     upstream_id, downstream_id = lugs_device_ids(profile)
     lugs = profile.get("lugs") or {}
+    counts = _battery_counts(profile)
     # Named after their ids, as SPAN release 202639 names every device it proxies or
     # synthesizes: the captured MAIN 32 publishes its lugs, battery and MID that way.
     # A name on the wire is a $description name only for these, so nothing a person
@@ -169,6 +219,7 @@ def _lugs_instances(profile: SimulationConfig) -> list[DeviceInstance]:
             display_name=device_id,
             metadata={
                 "direction": direction,
+                **_counted(counts, Connection("lugs", direction)),
                 **commissioning.metadata(commissioning.LUGS, section),
                 **commissioning.unvalued_metadata(section.get("unvalued")),
             },
@@ -203,6 +254,7 @@ def _outside_meter_instances(profile: SimulationConfig) -> list[DeviceInstance]:
 
 def _circuit_instances(profile: SimulationConfig) -> list[DeviceInstance]:
     named_by_id = not predates(panel_firmware_version(profile), SPAN_RELEASE_202639)
+    counts = _battery_counts(profile)
     instances: list[DeviceInstance] = []
     published = [c for c in profile.get("circuits") or [] if on_the_panel(c)]
     for idx, c in enumerate(published, start=1):
@@ -287,6 +339,7 @@ def _circuit_instances(profile: SimulationConfig) -> list[DeviceInstance]:
                         {"commissioned-system": commissioned_system} if commissioned_system else {}
                     ),
                     **_solar_role(profile, template),
+                    **_counted(counts, Connection("circuit", str(c["id"]))),
                     **commissioning.metadata(commissioning.CIRCUIT, c),
                     **_shared_with(profile, c),
                     **commissioning.unvalued_metadata(c.get("unvalued"), unpublished),
@@ -352,7 +405,7 @@ def _bess_instance(profile: SimulationConfig) -> DeviceInstance | None:
     bess_meta: dict[str, str] = {
         "vendor-name": str(bess_cfg.get("vendor", "Span")),
         "nameplate-capacity-kwh": str(bess_cfg.get("nameplate_capacity_kwh", 13.5)),
-        "relative-position": str(bess_cfg.get("relative_position", "UPSTREAM")),
+        "relative-position": str(bess_cfg.get("relative_position", _DEFAULT_BATTERY_POSITION)),
     }
     if "inverter_type" in bess_cfg:
         bess_meta["inverter-type"] = str(bess_cfg["inverter_type"])

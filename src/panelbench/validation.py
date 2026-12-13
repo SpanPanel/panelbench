@@ -21,7 +21,11 @@ from panelbench.circuit import effective_settings
 from panelbench.config_defaults import normalize_config
 from panelbench.config_types import PVInverterYAML
 from panelbench.const import SHED_PRIORITIES
-from panelbench.emitter_adapter.spec_generator import relay_locked
+from panelbench.emitter_adapter.spec_generator import (
+    Connection,
+    battery_connection,
+    relay_locked,
+)
 from panelbench.firmware import SPAN_RELEASE_202639, panel_firmware_version, predates
 from panelbench.hardware import (
     declares_variant,
@@ -85,6 +89,7 @@ def validate_yaml_config(config_data: Any) -> None:
     validate_unvalued_lists(config_data)
     validate_downstream_lugs(config_data)
     validate_battery_coupling(config_data)
+    validate_connection_counts(config_data)
     # Every check above has established the shape a SimulationConfig has: each
     # section the definition reads is the mapping, list or number its type says.
     validate_emitter_accepts(cast("SimulationConfig", config_data))
@@ -937,6 +942,65 @@ def validate_battery_coupling(config_data: dict[str, object]) -> None:
             "bess.pv_array.nameplate_capacity_w must be a finite number of watts, 0 or "
             f"more, not {nameplate!r}"
         )
+
+
+def validate_connection_counts(config_data: Mapping[str, object]) -> None:
+    """Refuse a count that is no whole number of units, and a battery's the wire cannot
+    carry as it says.
+
+    ``connection/count`` is an integer counting units (``capabilities/connection.json``
+    in the pinned specification), which the emitter publishes as the config writes it,
+    so a ``count`` on lugs or a circuit, and a battery's ``unit_count``, is a whole YAML
+    number, 0 or more. A battery's ``unit_count`` is the ``count`` of the connection naming it
+    (``battery_connection``), so it is refused where none names the battery, and where
+    that connection states a different count of its own: it publishes one. A battery
+    the panel does not publish is named by none, so its ``unit_count`` is not checked
+    against one. *config_data*'s circuits and lugs have already passed validation.
+    """
+    stated: dict[Connection, tuple[str, int]] = {}
+    lugs = config_data.get("lugs")
+    if isinstance(lugs, dict):
+        for direction in ("upstream", "downstream"):
+            section = lugs.get(direction)
+            if isinstance(section, dict) and "count" in section:
+                where = f"lugs.{direction}.count"
+                stated[Connection("lugs", direction)] = (where, _count(where, section["count"]))
+    for circuit in _listed(config_data.get("circuits")):
+        if isinstance(circuit, dict) and "count" in circuit:
+            where = f"circuit {circuit['id']!r} count"
+            stated[Connection("circuit", str(circuit["id"]))] = (
+                where,
+                _count(where, circuit["count"]),
+            )
+    bess = config_data.get("bess")
+    if not isinstance(bess, dict) or "unit_count" not in bess:
+        return
+    unit_count = _count("bess.unit_count", bess["unit_count"])
+    if not bess.get("enabled"):
+        return
+    connection = battery_connection(bess)
+    if connection is None:
+        raise ValueError(
+            "bess.unit_count is published as the connection/count of the connection "
+            "naming the battery, and none names a battery placed "
+            f"{bess.get('relative_position')} with no feed: set its feed to the circuit "
+            "feeding it, or remove unit_count"
+        )
+    if connection in stated and stated[connection][1] != unit_count:
+        where, count = stated[connection]
+        raise ValueError(
+            f"bess.unit_count {unit_count} disagrees with {where} {count}: both count the "
+            "units behind the one connection naming the battery, which publishes one "
+            "connection/count. Remove one, or set both alike."
+        )
+
+
+def _count(where: str, value: object) -> int:
+    """*value* as a count of units, a whole YAML number 0 or more: never a bool, a
+    string or ``2.0``, which would publish as written."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{where} must be a whole number of units, 0 or more, not {value!r}")
+    return value
 
 
 # Sections a config may leave out or set null, each otherwise a mapping of settings.

@@ -9,12 +9,17 @@ cloned, keeps every fact it stated.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
 from panelbench.clone import translate_panel_tree
-from panelbench.emitter_adapter.instance_ids import stable_circuit_uuid
+from panelbench.emitter_adapter.instance_ids import (
+    bess_device_id,
+    circuit_device_id,
+    lugs_device_ids,
+    stable_circuit_uuid,
+)
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.emitter_adapter.wire_capture import capture_retained, discovered_devices
 from panelbench.validation import validate_yaml_config
@@ -38,7 +43,12 @@ _SITE: SiteConfigYAML = {
     "utility_meter_serial_number": "EXAMPLE-METER",
 }
 _LUGS: LugsSectionYAML = {
-    "upstream": {"service_rating_a": 200, "overcurrent_protection_a": 200, "feeds_role": "LOADS"},
+    "upstream": {
+        "service_rating_a": 200,
+        "overcurrent_protection_a": 200,
+        "feeds_role": "LOADS",
+        "count": 2,
+    },
     "downstream": {
         "feeds_role": "UNUSED",
         "backed_up": "NOT_BACKED_UP",
@@ -48,6 +58,7 @@ _LUGS: LugsSectionYAML = {
 _TAGS = ["FRIDGE", "FREEZER"]
 _LOCATIONS = ["KITCHEN"]
 _PROTECTION = "OVERCURRENT"
+_COUNT = 3
 
 
 def _commissioned() -> SimulationConfig:
@@ -77,6 +88,7 @@ def _commissioned() -> SimulationConfig:
     circuit["dedicated"] = True
     circuit["nominal_voltage"] = 120.0
     circuit["protection_functions"] = _PROTECTION
+    circuit["count"] = _COUNT
     return config
 
 
@@ -106,6 +118,7 @@ async def test_a_published_and_cloned_config_keeps_every_fact(tmp_path: Path) ->
     assert cloned["dedicated"] is True
     assert cloned["nominal_voltage"] == 120.0
     assert cloned["protection_functions"] == _PROTECTION
+    assert cloned["count"] == _COUNT
 
 
 @pytest.mark.asyncio
@@ -130,6 +143,125 @@ def test_a_fact_the_config_leaves_out_is_not_published() -> None:
 
     assert "site-name" not in panel.metadata
     assert "off-grid-import-limit-enablement" not in panel.metadata
+
+
+def _counts(config: SimulationConfig) -> dict[str, str]:
+    """Each device's manifest ``count``, by device id, where it has one."""
+    return {
+        i.instance_id: i.metadata["count"]
+        for i in build_manifest(config).instances
+        if "count" in i.metadata
+    }
+
+
+def _uncounted() -> SimulationConfig:
+    """The commissioned config with no count anywhere, its battery enabled."""
+    config = _commissioned()
+    del config["lugs"]
+    config["circuits"][0].pop("count")
+    bess = config.get("bess")
+    assert bess is not None
+    assert bess.get("enabled")
+    assert "unit_count" not in bess
+    return config
+
+
+async def _published_count(
+    tmp_path: Path, config: SimulationConfig, device_id: str
+) -> tuple[str | None, str | None]:
+    """The ``connection/count`` *device_id* publishes, and the device its connection names."""
+    retained = await capture_retained(write_config(tmp_path / "panel.yaml", config))
+    device = discovered_devices(retained)[device_id]
+    named = device.get_property("connection", "fed-by-device-id") or device.get_property(
+        "connection", "feeds-device-id"
+    )
+    count = device.get_property("connection", "count")
+    return (None if count is None else str(count)), (None if named is None else str(named))
+
+
+def test_a_count_the_config_leaves_out_is_not_published() -> None:
+    assert _counts(panel_config()) == {}
+    assert _counts(_uncounted()) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("position", "fed"),
+    [(None, False), ("UPSTREAM", False), ("UPSTREAM", True)],
+    ids=["placed by default", "placed upstream", "placed upstream with a feed"],
+)
+async def test_a_battery_unit_count_lands_on_the_lugs_it_feeds(
+    position: Literal["UPSTREAM"] | None, fed: bool, tmp_path: Path
+) -> None:
+    """The emitter names a battery upstream of the panel from the upstream lugs, a feed
+    or none, so its units are counted there."""
+    config = _uncounted()
+    bess = config.get("bess")
+    assert bess is not None
+    if position is not None:
+        bess["relative_position"] = position
+    if fed:
+        bess["feed"] = config["circuits"][0]["id"]
+    bess["unit_count"] = 2
+    upstream, _downstream = lugs_device_ids(config)
+    serial = config["panel_config"]["serial_number"]
+
+    assert _counts(config) == {upstream: "2"}
+    assert await _published_count(tmp_path, config, upstream) == (
+        "2",
+        bess_device_id(serial, bess),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", ["IN_PANEL", "DOWNSTREAM"])
+async def test_a_battery_unit_count_lands_on_its_feed_circuit(
+    position: Literal["IN_PANEL", "DOWNSTREAM"], tmp_path: Path
+) -> None:
+    config = _uncounted()
+    bess = config.get("bess")
+    assert bess is not None
+    circuit = config["circuits"][0]
+    bess["relative_position"] = position
+    bess["feed"] = circuit["id"]
+    bess["unit_count"] = 2
+    serial = config["panel_config"]["serial_number"]
+    device_id = circuit_device_id(config, circuit)
+
+    assert _counts(config) == {device_id: "2"}
+    assert await _published_count(tmp_path, config, device_id) == (
+        "2",
+        bess_device_id(serial, bess),
+    )
+
+
+def test_a_disabled_battery_counts_no_units() -> None:
+    """A battery the panel does not publish is named by no connection."""
+    config = _uncounted()
+    bess = config.get("bess")
+    assert bess is not None
+    bess["enabled"] = False
+    bess["unit_count"] = 2
+
+    assert _counts(config) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_zero_count_is_published(tmp_path: Path) -> None:
+    """A count of none is a value the config states, not one it leaves out."""
+    config = _uncounted()
+    circuit = config["circuits"][0]
+    circuit["count"] = 0
+    config["lugs"] = {"upstream": {"count": 0}}
+    bess = config.get("bess")
+    assert bess is not None
+    bess["unit_count"] = 0
+    upstream, _downstream = lugs_device_ids(config)
+    device_id = circuit_device_id(config, circuit)
+
+    assert _counts(config) == {upstream: "0", device_id: "0"}
+    published, _named = await _published_count(tmp_path, config, device_id)
+    assert published == "0"
 
 
 def test_a_rating_or_priority_recorded_as_absent_is_left_unvalued() -> None:
