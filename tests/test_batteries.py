@@ -159,7 +159,7 @@ async def test_a_list_publishes_one_battery_device_each_with_its_own_id_serial_a
     )
 
 
-def test_a_mapping_config_builds_the_same_manifest_as_before(tmp_path: Path) -> None:
+def test_a_list_of_one_battery_builds_its_mapping_s_definition(tmp_path: Path) -> None:
     """A mapping and a list of that one mapping are the same panel, in every template.
 
     (That the mapping's manifest is the one PanelBench built before lists existed is
@@ -179,24 +179,55 @@ def test_a_mapping_config_builds_the_same_manifest_as_before(tmp_path: Path) -> 
     assert compared
 
 
-@pytest.mark.parametrize(
-    "serial",
-    [
-        pytest.param(None, id="neither names itself"),
-        pytest.param("SIM-BESS-32T-TANDEMS-001", id="the same serial"),
-    ],
-)
-def test_two_batteries_with_the_same_id_are_refused(serial: str | None) -> None:
+def test_two_batteries_with_the_same_serial_are_refused() -> None:
     config = _two_batteries()
     for battery in battery_sections(config):
-        battery.pop("serial_number", None)
-        if serial is not None:
-            battery["serial_number"] = serial
+        battery["serial_number"] = "SIM-BESS-32T-TANDEMS-001"
 
     with pytest.raises(
         ValueError, match=r"bess\[0\] and bess\[1\] would both publish the device id"
     ):
         validate_yaml_config(config)
+
+
+@pytest.mark.parametrize(
+    ("unnamed", "instance_ids"),
+    [
+        pytest.param((0, 1), (), id="neither names itself"),
+        pytest.param((1,), (), id="only the second has none"),
+        pytest.param((0, 1), ("first", "second"), id="each names only an instance id"),
+    ],
+)
+def test_a_battery_with_no_serial_beside_another_is_refused(
+    unnamed: tuple[int, ...], instance_ids: tuple[str, ...]
+) -> None:
+    """With more than one enabled battery, each needs its own serial: it names the
+    battery's device id, an import pairs the battery by it, and a clone reads it back.
+    The first battery without one is named."""
+    config = _two_batteries()
+    batteries = battery_sections(config)
+    for index in unnamed:
+        del batteries[index]["serial_number"]
+    for battery, instance_id in zip(batteries, instance_ids, strict=False):
+        battery["instance_id"] = instance_id
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^bess\[{unnamed[0]}\] has no serial_number: with more than one enabled "
+            r"battery, each needs its own, which names its device id$"
+        ),
+    ):
+        validate_yaml_config(config)
+
+
+def test_one_enabled_battery_needs_no_serial() -> None:
+    """A battery alone keeps its ``instance_id`` fallback, as before lists, beside a
+    battery the panel does not publish."""
+    config = _two_batteries(enabled=False)
+    del battery_sections(config)[0]["serial_number"]
+
+    validate_yaml_config(config)
 
 
 @pytest.mark.parametrize(
@@ -320,6 +351,52 @@ async def test_a_clone_of_two_batteries_writes_a_list(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_clone_of_several_batteries_beside_a_mid_is_refused(tmp_path: Path) -> None:
+    """The emitter publishes a MID only beside a single battery, so a panel publishing
+    one beside several cannot be cloned: the clone would drop it, or be refused when it
+    is written. The MID is the one-battery panel's, under the same first battery."""
+    one = panel_config()
+    two = _two_batteries()
+    devices = discovered_devices(await capture_retained(write_config(tmp_path / "two.yaml", two)))
+    with_mid = discovered_devices(await capture_retained(write_config(tmp_path / "one.yaml", one)))
+    [mid] = [device_id for device_id, device in with_mid.items() if _type(device) == TYPE_MID]
+    devices[mid] = with_mid[mid]
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^Panel {_serial(two)} publishes a MID beside 2 batteries, and the emitter "
+            r"publishes a MID only beside a single battery, so the panel cannot be cloned$"
+        ),
+    ):
+        translate_panel_tree(_serial(two), devices)
+
+
+@pytest.mark.asyncio
+async def test_a_clone_of_several_batteries_one_without_a_serial_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Each of several batteries needs a serial, which a clone reads from what the
+    battery publishes. One that leaves it unvalued is named, by its device id."""
+    config = _two_batteries()
+    second = battery_sections(config)[1]
+    second["unvalued"] = ["info/serial-number"]
+    devices = discovered_devices(
+        await capture_retained(write_config(tmp_path / "two.yaml", config))
+    )
+    unserialled = bess_device_id(_serial(config), second)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^Panel {_serial(config)}'s battery {unserialled} publishes no serial number, "
+            r"which each of several batteries needs, so the panel cannot be cloned$"
+        ),
+    ):
+        translate_panel_tree(_serial(config), devices)
+
+
+@pytest.mark.asyncio
 async def test_a_clone_of_one_battery_writes_a_mapping(tmp_path: Path) -> None:
     config = panel_config()
     retained = await capture_retained(write_config(tmp_path / "one.yaml", config))
@@ -369,13 +446,22 @@ async def test_any_enabled_battery_is_a_battery() -> None:
     assert engine.has_battery
 
 
+def _listed(count: int) -> SimulationConfig:
+    """The two-battery panel with its first *count* batteries listed."""
+    config = _two_batteries()
+    config["bess"] = list(battery_sections(config)[:count])
+    return config
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("count", [2, 1, 0])
 async def test_the_dashboard_shows_listed_batteries_and_leaves_them_on_disk(
-    tmp_path: Path,
+    tmp_path: Path, count: int
 ) -> None:
     """Review Focus 3: a battery edit through the dashboard on a list is refused with
-    the reason, and the file keeps its list."""
-    path = write_config(tmp_path / "two.yaml", _two_batteries())
+    the reason, and the file keeps its list. A list is a list whatever it holds: one of
+    one battery, or of none, is shown and refused as such, with no Add Battery."""
+    path = write_config(tmp_path / "listed.yaml", _listed(count))
     on_disk = path.read_bytes()
     app = create_dashboard_app(
         DashboardContext(
@@ -391,10 +477,15 @@ async def test_the_dashboard_shows_listed_batteries_and_leaves_them_on_disk(
         refused = await client.put("/bess", data={"max_charge_power": "5000"})
         reason = await refused.text()
 
-    assert "Several batteries are configured in YAML" in card
+    listed = f"This config lists its batteries in YAML ({count})"
+    assert listed in card
+    assert "the dashboard edits a single <code>bess</code> mapping" in card
     assert "+ Add Battery" not in card
     assert refused.status == 422
-    assert "Several batteries are configured in YAML" in reason
+    assert (
+        f"{listed}; the dashboard edits a single bess mapping, so edit them in the "
+        "config file" in reason
+    )
     assert path.read_bytes() == on_disk
 
 
@@ -481,10 +572,9 @@ def test_several_batteries_beside_a_mid_are_refused(
     with pytest.raises(
         ValueError,
         match=(
-            rf"2 batteries are enabled, and the panel would publish a MID for bess\[{island}\]: "
-            r"the emitter publishes a MID only beside a single battery\. Set grid_forming: "
-            rf"false on the batteries, or, where bess\[{island}\] states no grid_forming, "
-            r"islandable: false in panel_config\.$"
+            rf"^bess\[{island}\] forms an island, which needs a MID, and the emitter "
+            r"publishes a MID only beside a single battery\. Set grid_forming: false on "
+            r"each battery\.$"
         ),
     ):
         validate_yaml_config(config)

@@ -214,7 +214,13 @@ def test_a_dashboard_battery_edit_refuses_a_list_and_leaves_it(tmp_path: Path, e
     store.load_from_file(path)
     held = store.export_yaml()
 
-    with pytest.raises(EditRefused, match="Several batteries are configured in YAML"):
+    with pytest.raises(
+        EditRefused,
+        match=(
+            r"^This config lists its batteries in YAML \(2\); the dashboard edits a single "
+            r"bess mapping, so edit them in the config file$"
+        ),
+    ):
         _BATTERY_EDITS[edit](store)
 
     assert store.export_yaml() == held

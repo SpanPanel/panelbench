@@ -207,8 +207,10 @@ def translate_panel_tree(
     Raises:
         ValueError: The panel publishes circuits sharing a breaker, which the variant
             it publishes cannot (``publishes_shared_breakers``), or names as one
-            breaker circuits that cannot be one (``breakers``). Either way the clone
-            would not publish what the panel does, so there is none.
+            breaker circuits that cannot be one (``breakers``); or it publishes
+            several batteries that a clone cannot (``_refuse_unclonable_batteries``).
+            Either way the clone would not publish what the panel does, so there is
+            none.
     """
     circuit_nodes = _devices_of_type(devices, panel_device_id, TYPE_CIRCUIT)
     bess_nodes = _devices_of_type(devices, panel_device_id, TYPE_BESS)
@@ -377,7 +379,7 @@ def translate_panel_tree(
     # Build top-level BESS config (only when a battery is actually connected): one
     # battery's mapping, as every config has always written it, or a list of several.
     mid_nodes = _devices_of_type(devices, panel_device_id, TYPE_MID)
-    batteries: list[dict[str, object]] = []
+    batteries: dict[str, dict[str, object]] = {}
     for bess_id in bess_nodes:
         bess_cfg = _build_bess_config(
             devices, panel_device_id, bess_id, mid_nodes, circuit_nodes, unvalued, keys
@@ -385,11 +387,13 @@ def translate_panel_tree(
         if bess_cfg is not None:
             if bess_id in _hybrid_batteries(reading):
                 bess_cfg["inverter_type"] = "hybrid"
-            batteries.append(bess_cfg)
+            batteries[bess_id] = bess_cfg
+    if len(batteries) > 1:
+        _refuse_unclonable_batteries(devices, panel_device_id, batteries, mid_nodes)
     if len(batteries) == 1:
-        config["bess"] = batteries[0]
+        config["bess"] = next(iter(batteries.values()))
     elif batteries:
-        config["bess"] = batteries
+        config["bess"] = list(batteries.values())
 
     if host is not None:
         panel_source: dict[str, object] = {
@@ -1341,15 +1345,7 @@ def _build_bess_config(
     # The battery's identity, so a clone republishes the battery it read. Its serial
     # also names its device id, `<panel>-<serial>`, under the clone's own panel id.
     _copy_info(devices, bess_node_id, bess, _BESS_IDENTITY)
-    mid = next(
-        (
-            mid_id
-            for mid_id in mid_nodes
-            if (description := devices[mid_id].description) is not None
-            and description.get("parent") == bess_node_id
-        ),
-        None,
-    )
+    mid = _battery_mid(devices, bess_node_id, mid_nodes)
     if mid is not None:
         _copy_info(devices, mid, bess, _MID_IDENTITY)
         if unvalued.get(mid):
@@ -1363,6 +1359,54 @@ def _build_bess_config(
         bess["unvalued"] = unvalued[bess_node_id]
     bess.update(_bess_place(devices, panel_device_id, bess_node_id, circuit_nodes, keys))
     return bess
+
+
+def _battery_mid(
+    devices: Mapping[str, DiscoveredDevice], bess_node_id: str, mid_nodes: list[str]
+) -> str | None:
+    """The MID the panel publishes under the battery *bess_node_id*, if any."""
+    return next(
+        (
+            mid_id
+            for mid_id in mid_nodes
+            if (description := devices[mid_id].description) is not None
+            and description.get("parent") == bess_node_id
+        ),
+        None,
+    )
+
+
+def _refuse_unclonable_batteries(
+    devices: Mapping[str, DiscoveredDevice],
+    panel_device_id: str,
+    batteries: Mapping[str, dict[str, object]],
+    mid_nodes: list[str],
+) -> None:
+    """Refuse several batteries a clone could not publish as the panel does.
+
+    *batteries* are the configs built for the panel's batteries, by device id. The
+    emitter publishes a MID only beside a single battery, so a MID under any of several
+    would be dropped, or refused when the clone is written
+    (``validation.validate_mid_beside_one_battery``). And each of several batteries
+    needs its own serial (``validation.validate_battery_ids``), which a clone reads from
+    what the battery publishes: one publishing none would be named by no id of its own.
+    No id is invented for it, so the round trip a clone stands for holds.
+
+    Raises:
+        ValueError: Either, naming the panel and, for a serial, the battery.
+    """
+    if any(_battery_mid(devices, bess_id, mid_nodes) is not None for bess_id in batteries):
+        raise ValueError(
+            f"Panel {panel_device_id} publishes a MID beside {len(batteries)} batteries, and "
+            "the emitter publishes a MID only beside a single battery, so the panel cannot "
+            "be cloned"
+        )
+    for bess_id, bess in batteries.items():
+        if "serial_number" not in bess:
+            raise ValueError(
+                f"Panel {panel_device_id}'s battery {bess_id} publishes no serial number, "
+                "which each of several batteries needs, so the panel cannot be cloned"
+            )
 
 
 def _bess_place(

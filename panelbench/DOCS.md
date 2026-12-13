@@ -210,9 +210,10 @@ no such connection is refused. Both are whole numbers, 0 or more.
 own `serial_number`, and two on one set of lugs or one feed circuit are
 refused. PanelBench publishes a MID only beside a single battery, so
 with more than one enabled battery a config in which any battery forms
-an island is refused: set `grid_forming: false` on the batteries, or
-`islandable: false` in `panel_config`. Several batteries work where none
-forms an island.
+an island is refused: set `grid_forming: false` on each battery.
+Several batteries work where none forms an island. A clone of a panel
+publishing several batteries writes a list, and is refused where the
+panel also publishes a MID, or a battery with no serial number.
 
 The README has each of these, with examples.
 

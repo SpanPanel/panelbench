@@ -253,6 +253,7 @@ def _dashboard_context(request: web.Request) -> dict[str, Any]:
         "panels": _all_panels(request),
         "readonly": _is_readonly(ctx),
         "bess_config": store.get_bess_config(),
+        "batteries_listed": store.has_listed_batteries(),
         "batteries_in_yaml": store.get_listed_battery_count(),
         "load_error": ctx.load_error,
         "notice": ctx.take_notice(),
@@ -342,6 +343,7 @@ def _bess_card_context(
     store = _store(request)
     ctx: dict[str, Any] = {
         "bess_config": store.get_bess_config(),
+        "batteries_listed": store.has_listed_batteries(),
         "batteries_in_yaml": store.get_listed_battery_count(),
         "bess_editing": editing,
         "readonly": _is_readonly(_ctx(request)),
@@ -2344,13 +2346,22 @@ async def _finalize_clone(
 ) -> web.Response:
     """Write a clone config, import profiles, generate history, and start the engine.
 
-    Shared by handle_clone_from_panel and handle_clone_confirm.
+    Shared by handle_clone_from_panel and handle_clone_confirm. A clone validation
+    refuses as it is written is answered as a refused translation is, with the reason,
+    rather than a server error, and nothing is written.
     """
     from panelbench.clone import write_clone_config
 
     ctx = _ctx(request)
 
-    clone_path = write_clone_config(config, ctx.config_dir, origin_serial, filename=filename)
+    try:
+        clone_path = write_clone_config(config, ctx.config_dir, origin_serial, filename=filename)
+    except ValueError as exc:
+        return _render(
+            "partials/clone_panel.html",
+            request,
+            _clone_panel_context(request, clone_error=f"Clone refused: {exc}", clone_host=host),
+        )
 
     # Load the clone config into the dashboard editor
     _open_in_editor(request, clone_path.name)

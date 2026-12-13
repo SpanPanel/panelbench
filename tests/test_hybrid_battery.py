@@ -293,6 +293,33 @@ async def test_rating_a_cloned_hybrid_s_array_is_no_saving(tmp_path: Path) -> No
     assert added == pytest.approx(array, abs=0.2)
 
 
+@pytest.mark.asyncio
+async def test_a_disabled_live_battery_s_rating_still_rates_a_cloned_hybrid_s_array(
+    tmp_path: Path,
+) -> None:
+    """The Before pass takes the live battery's rating whether or not the live battery
+    is enabled, as 2.9.1 did: the rating is what the panel's array is, and disabling
+    the battery now says nothing about the battery the clone read."""
+    plain = panel_config()
+    plain = _cloned(plain, copy.deepcopy(plain["bess"]))
+    rated = _hybrid()
+    unrated = copy.deepcopy(rated["bess"])
+    del unrated["pv_array"]
+    rated["bess"]["enabled"] = False
+    rated = _cloned(rated, unrated)
+
+    before_plain = (await _modeling(plain, tmp_path / "plain"))["pv_power_before"]
+    modeled = await _modeling(rated, tmp_path / "rated")
+    sun = RealisticBehaviorEngine(_hybrid())
+    array = [round(sun.solar_output_w(_ARRAY_W, ts), 1) for ts in modeled["timestamps"]]
+
+    added = [
+        round(r - p, 1) for r, p in zip(modeled["pv_power_before"], before_plain, strict=True)
+    ]
+    assert any(array)
+    assert added == pytest.approx(array, abs=0.2)
+
+
 def _reserve_raised(bess: BESSConfigYAML) -> None:
     bess["backup_reserve_pct"] = 35.0
 

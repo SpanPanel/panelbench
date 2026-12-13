@@ -16,10 +16,10 @@ are configured in YAML, and work where none of them forms an island, since `ebus
   of one as its mapping would. Each battery needs its own `serial_number`, which names its device id, and an imported definition pairs each battery with
   its settings by serial. Two batteries that would publish one device id are refused, and so are two on one connection: two placed `UPSTREAM`, two placed
   `DOWNSTREAM` with no `feed`, or two fed by one circuit. `ebus-panel-sim` 0.12.0 publishes a MID only beside a single battery, so with more than one
-  enabled battery a config in which any battery forms an island is refused, saying to set `grid_forming: false` on the batteries, or `islandable: false` in
-  `panel_config`; several batteries work where none forms an island. They are configured in YAML: the dashboard shows how many a list holds and refuses to
-  edit them, rather than overwrite the list, and its power summary adds them together. The Before/After model is offered for a panel with no battery or
-  one, and not for one with several. A clone of a panel publishing several batteries writes a list.
+  enabled battery a config in which any battery forms an island is refused, saying to set `grid_forming: false` on each battery; several batteries work
+  where none forms an island. They are configured in YAML: the dashboard shows how many a list holds and refuses to edit them, rather than overwrite the
+  list, and its power summary adds them together. The Before/After model is offered for a panel with no battery or one, and not for one with several. A
+  clone of a panel publishing several batteries writes a list, and is refused where the panel also publishes a MID, or a battery with no serial number.
 
 ### Changed
 

@@ -8,6 +8,7 @@ nothing.
 
 from __future__ import annotations
 
+import copy
 import re
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
 from ebus_panel_sim import load_reference_capture
 
-from panelbench import scraper
+from panelbench import clone, scraper
 from panelbench.clone import TYPE_PANEL
 from panelbench.dashboard import DashboardContext, create_dashboard_app
 from panelbench.history_generator import SyntheticHistoryGenerator
@@ -259,6 +260,54 @@ async def test_a_panel_the_clone_refuses_is_answered_with_why(
     assert "hardware version" in text
     assert "3.1" in text
     assert not list(tmp_path.glob("*-clone.yaml"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("over_an_existing_clone", [False, True], ids=["new", "confirmed"])
+async def test_a_clone_its_config_refuses_is_answered_with_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, over_an_existing_clone: bool
+) -> None:
+    """A clone is validated as it is written. One validation refuses there is answered
+    as a refused translation is, rather than with a server error, whether it is the
+    panel's first clone or one confirmed over an existing clone, and nothing is
+    written. The translation is stood in for: every refusal a real tree reaches is
+    the translation's own."""
+    refused: dict[str, object] = {**panel_config(), "bess": "not a battery"}
+
+    async def scrape(*_args: object, **_kwargs: object) -> ScrapedPanel:
+        return ScrapedPanel(
+            serial_number=CAPTURED_MAIN_32_SERIAL, devices={}, mqtts_port=8883, ca_pem=b"ca"
+        )
+
+    def translate(_scraped: ScrapedPanel, *, host: str) -> dict[str, object]:
+        del host
+        return copy.deepcopy(refused)
+
+    monkeypatch.setattr(scraper, "scrape_panel", scrape)
+    monkeypatch.setattr(clone, "translate_scraped_panel", translate)
+    existing = tmp_path / _CLONE
+    if over_an_existing_clone:
+        write_config(existing, panel_config())
+    before = existing.read_bytes() if over_an_existing_clone else None
+    async with TestClient(TestServer(_dashboard(tmp_path))) as client:
+        answer = await client.post("/clone-from-panel", data={"host": "192.0.2.10"}, headers=_HTMX)
+        text = await answer.text()
+        if over_an_existing_clone:
+            match = re.search(r'name="token" value="([0-9a-f]+)"', text)
+            assert match is not None, text
+            answer = await client.post(
+                "/clone-confirm",
+                data={"token": match.group(1), "action": "overwrite"},
+                headers=_HTMX,
+            )
+            text = await answer.text()
+
+    assert answer.status == 200, text
+    assert "Clone refused: bess must be a mapping or a list of mappings" in text
+    if over_an_existing_clone:
+        assert existing.read_bytes() == before
+    else:
+        assert not existing.exists()
 
 
 @pytest.mark.asyncio

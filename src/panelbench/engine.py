@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from panelbench.batteries import enabled_batteries, first_enabled_battery
+from panelbench.batteries import battery_sections, enabled_batteries, first_enabled_battery
 from panelbench.bess_link import BESS_LINKS, is_bess_link
 from panelbench.circuit import SimulatedCircuit
 from panelbench.clock import SimulationClock
@@ -1027,12 +1027,13 @@ class DynamicSimulationEngine:
         each enables. A clone writes a hybrid battery with no array rating, since a
         panel publishes none, so where the baseline's hybrid battery has none and the
         live one is rated, rating it filled in what the panel has: the Before pass
-        takes the live rating too.
+        takes the live rating too. That rating is the live config's first battery's,
+        whether or not it is enabled now, as a ``bess`` mapping's always was.
         """
-        live = first_enabled_battery(self._config) if self._config else None
         if not baseline:
-            return live
+            return first_enabled_battery(self._config) if self._config else None
         bess = first_enabled_battery(baseline)
+        live = next(iter(battery_sections(self._config)), None) if self._config else None
         if (
             bess is not None
             and bess.get("inverter_type") == "hybrid"

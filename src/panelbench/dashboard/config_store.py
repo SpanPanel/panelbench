@@ -16,7 +16,7 @@ import logging
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Concatenate, Final, cast
+from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import yaml
 
@@ -148,10 +148,13 @@ class EditRefused(ValueError):
     """An edit the panel would not load. The store is as it was before it."""
 
 
-_SEVERAL_BATTERIES: Final = (
-    "Several batteries are configured in YAML, and the dashboard edits one: edit them "
-    "in the config file"
-)
+def _listed_batteries_notice(count: int) -> str:
+    """What the dashboard says of a config listing *count* batteries, as its battery
+    card and as the refusal of an edit: a list is edited in YAML, whatever it holds."""
+    return (
+        f"This config lists its batteries in YAML ({count}); the dashboard edits a single "
+        "bess mapping, so edit them in the config file"
+    )
 
 
 def _one_edit[**P, R](
@@ -343,12 +346,12 @@ class ConfigStore:
     # -- BESS config --
     #
     # The dashboard edits the one battery a ``bess`` mapping describes. A config listing
-    # several (``batteries``) is edited in YAML: every battery edit refuses it, leaving
-    # it as it is, rather than overwrite the list with one battery.
+    # its batteries (``batteries``), however many, is edited in YAML: every battery edit
+    # refuses it, leaving it as it is, rather than overwrite the list with one battery.
 
     def get_bess_config(self) -> BESSConfigYAML:
         """Return the one battery the dashboard edits, or empty dict if absent, or
-        listed in YAML (``get_listed_battery_count``)."""
+        listed in YAML (``has_listed_batteries``)."""
         bess = self._state.get("bess")
         if isinstance(bess, dict):
             # ``_state`` holds the raw YAML mapping; the runtime invariant is
@@ -357,28 +360,32 @@ class ConfigStore:
             return cast("BESSConfigYAML", dict(bess))
         return {}
 
+    def has_listed_batteries(self) -> bool:
+        """Whether the config lists its batteries, which only its YAML edits, however
+        many the list holds; a ``bess`` mapping, or none, the dashboard edits."""
+        return is_battery_list(self._state)
+
     def get_listed_battery_count(self) -> int:
-        """How many batteries the config lists, which only its YAML edits; 0 for a
-        config describing one battery, or none, which the dashboard edits."""
+        """How many batteries the config lists (``has_listed_batteries``)."""
         return len(battery_sections(self._state)) if is_battery_list(self._state) else 0
 
     def has_bess(self) -> bool:
         """Whether any battery is configured and enabled."""
         return bool(enabled_batteries(self._state))
 
-    def _edited_battery(self) -> dict[str, Any]:
+    def _edited_battery(self) -> dict[str, object]:
         """The one battery a dashboard edit changes, enabled where the config has none.
 
         Raises:
             EditRefused: the config lists its batteries, which only its YAML edits.
         """
         self._refuse_listed_batteries()
-        battery: dict[str, Any] = self._state.setdefault("bess", {"enabled": True})
+        battery: dict[str, object] = self._state.setdefault("bess", {"enabled": True})
         return battery
 
     def _refuse_listed_batteries(self) -> None:
         if is_battery_list(self._state):
-            raise EditRefused(_SEVERAL_BATTERIES)
+            raise EditRefused(_listed_batteries_notice(self.get_listed_battery_count()))
 
     @_one_edit
     def update_bess_config(self, data: dict[str, Any]) -> None:

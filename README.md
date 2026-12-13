@@ -546,15 +546,16 @@ lugs:
 ### Several batteries
 
 `bess` may list several batteries, each with the keys a single battery's mapping takes. They are configured in the config's YAML: the dashboard edits one
-battery, and on a list it shows how many there are and leaves them as they are. A clone of a panel publishing several batteries writes a list.
+battery, and on a list it shows how many there are and leaves them as they are. A clone of a panel publishing several batteries writes a list, and is
+refused where the panel also publishes a MID, or a battery with no serial number.
 
 - **Each battery needs its own `serial_number`**, which names its device id. Two batteries that would publish one id are refused, and an imported
   definition pairs each battery with its settings by serial.
 - **Each battery needs a place of its own.** Two enabled batteries on one connection are refused: two placed `UPSTREAM`, even with a `feed`, two placed
   `DOWNSTREAM` with no `feed`, or two fed by one circuit.
 - **No battery may form an island.** `ebus-panel-sim` 0.12.0 publishes a MID only beside a single battery, so with more than one enabled battery a config
-  in which any battery forms an island is refused. Set `grid_forming: false` on the batteries, or `islandable: false` in `panel_config` for those that
-  state no `grid_forming`. A clone writes `grid_forming: false` for each battery its panel publishes no MID under.
+  in which any battery forms an island is refused. Set `grid_forming: false` on each battery. A clone writes `grid_forming: false` for each battery its
+  panel publishes no MID under.
 - **The Before/After model is not offered** for a panel with several batteries.
 
 A list holding one enabled battery publishes as that battery's mapping would, MID included. This panel has one battery upstream of it, of two packs, and

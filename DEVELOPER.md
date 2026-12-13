@@ -693,7 +693,7 @@ with the target panel, scrapes its MQTT topics, translates the eBus description 
 - Energy accumulators seeded from the panel's imported/exported energy values, which the clone's registers carry on from
 - Each battery, as one mapping or, for several, a list: behavior with sensible schedule defaults; its vendor, model, part number, serial and firmware
   version; its charge and discharge limits from its `info/nominal-power`, else 5 kW per 13.5 kWh; and its MID's own identity, or `grid_forming: false` where
-  the panel publishes no MID under it
+  the panel publishes no MID under it. A panel publishing several batteries is refused where it also publishes a MID, or a battery with no serial number
 - PV nameplate capacity and production profile, and each inverter's vendor, model, serial and firmware version on the circuit that feeds it
 - EVSE night-charging time-of-day profile, and each SPAN Drive's serial and firmware version on the circuit that feeds it
 - The source panel's host in `panel_source`, for on-demand refresh

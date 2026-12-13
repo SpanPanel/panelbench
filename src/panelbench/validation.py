@@ -953,20 +953,35 @@ def _validate_one_battery_coupling(where: str, bess: Mapping[str, object]) -> No
 
 
 def validate_battery_ids(config_data: Mapping[str, object]) -> None:
-    """Refuse two published batteries under one device id.
+    """Refuse a published battery without a serial beside another, and two published
+    batteries under one device id.
 
     Each battery's id is the panel's serial and its own identifier, its serial or else
-    its ``instance_id`` (``bess_device_id``), so two that name neither, or name the
-    same, would publish two devices on one topic. A battery the panel does not publish
-    takes no id. *config_data*'s panel_config has already passed validation.
+    its ``instance_id`` (``bess_device_id``), so two that name the same would publish
+    two devices on one topic. With more than one enabled battery each needs a serial:
+    an import pairs a battery with its settings by it, and a clone reads it back from
+    what the battery publishes, so a battery named only by ``instance_id`` would publish
+    and not round-trip. A battery alone keeps the ``instance_id`` fallback, and a
+    battery the panel does not publish takes no id. *config_data*'s panel_config has
+    already passed validation.
     """
     panel = config_data.get("panel_config")
     assert isinstance(panel, dict)
     serial = str(panel["serial_number"])
+    batteries = [
+        (where, bess) for where, bess in named_batteries(config_data) if bess.get("enabled")
+    ]
+    if len(batteries) > 1:
+        unserialled = next(
+            (where for where, bess in batteries if not bess.get("serial_number")), None
+        )
+        if unserialled is not None:
+            raise ValueError(
+                f"{unserialled} has no serial_number: with more than one enabled battery, "
+                "each needs its own, which names its device id"
+            )
     taken: dict[str, str] = {}
-    for where, bess in named_batteries(config_data):
-        if not bess.get("enabled"):
-            continue
+    for where, bess in batteries:
         device_id = bess_device_id(serial, bess)
         if device_id in taken:
             raise ValueError(
@@ -977,15 +992,17 @@ def validate_battery_ids(config_data: Mapping[str, object]) -> None:
 
 
 def validate_mid_beside_one_battery(config_data: Mapping[str, object]) -> None:
-    """Refuse a panel publishing a MID beside several batteries.
+    """Refuse a panel with several batteries any of which forms an island.
 
-    A battery that forms a premises-wiring island has a MID as its child
+    A battery that forms a premises-wiring island needs a MID as its child
     (``battery_forms_island``). The pinned emitter places a child under the one device
     of its parent's class a manifest has, and refuses a MID beside several batteries
     (ebus-panel-sim 0.12.0, ``wire/graph_builder.py``, ``build_graph``), so a panel
     publishing several publishes no MID: none of its batteries may form an island,
-    whichever it is. The first that does is named. *config_data*'s panel_config and
-    batteries have already passed validation.
+    whichever it is. The first that does is named, and the remedy offered is
+    ``grid_forming: false``; ``panel_config.islandable`` is the retired flat-schema
+    key, honoured but not to be written (``_bess_is_grid_forming``).
+    *config_data*'s panel_config and batteries have already passed validation.
     """
     batteries = [
         (where, bess) for where, bess in named_batteries(config_data) if bess.get("enabled")
@@ -996,10 +1013,8 @@ def validate_mid_beside_one_battery(config_data: Mapping[str, object]) -> None:
     island = next((where for where, bess in batteries if battery_forms_island(bess, panel)), None)
     if island is not None:
         raise ValueError(
-            f"{len(batteries)} batteries are enabled, and the panel would publish a MID for "
-            f"{island}: the emitter publishes a MID only beside a single battery. Set "
-            f"grid_forming: false on the batteries, or, where {island} states no "
-            "grid_forming, islandable: false in panel_config."
+            f"{island} forms an island, which needs a MID, and the emitter publishes a MID "
+            "only beside a single battery. Set grid_forming: false on each battery."
         )
 
 
