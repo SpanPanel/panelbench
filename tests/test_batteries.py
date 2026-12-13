@@ -67,8 +67,13 @@ def _first(config: SimulationConfig) -> BESSConfigYAML:
 
 def _second(first: BESSConfigYAML, **settings: Any) -> BESSConfigYAML:
     """A second battery beside *first*, with its own serial, in the panel and fed by
-    its own circuit."""
+    its own circuit.
+
+    It takes no grid-forming setting from *first*: whether it forms an island is
+    stated in *settings* or left to the default.
+    """
     second = copy.deepcopy(first)
+    second.pop("grid_forming", None)
     second["serial_number"] = _SECOND_SERIAL
     second["relative_position"] = "IN_PANEL"
     second["feed"] = _SECOND_FEED
@@ -78,13 +83,14 @@ def _second(first: BESSConfigYAML, **settings: Any) -> BESSConfigYAML:
 def _two_batteries(**second: Any) -> SimulationConfig:
     """The shipped panel with its battery upstream and a second one in the panel.
 
-    The first states it forms no island: the pinned emitter parents a MID under the
-    one battery a manifest has, so a panel publishing several publishes no MID.
+    Each states it forms no island, unless *second* says otherwise: the pinned emitter
+    parents a MID under the one battery a manifest has, so a panel publishing several
+    publishes no MID.
     """
     config = panel_config()
     first = _first(config)
     first["grid_forming"] = False
-    config["bess"] = [first, _second(first, **second)]
+    config["bess"] = [first, _second(first, **{"grid_forming": False, **second})]
     return config
 
 
@@ -459,21 +465,25 @@ async def test_the_mid_is_a_child_of_the_first_enabled_battery(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("grid_forming", [None, True], ids=["by default", "stated"])
-def test_several_batteries_beside_a_mid_are_refused(grid_forming: bool | None) -> None:
+@pytest.mark.parametrize("island", [0, 1], ids=["bess[0]", "bess[1]"])
+def test_several_batteries_beside_a_mid_are_refused(
+    island: int, grid_forming: bool | None
+) -> None:
     """The pinned emitter places a MID under a panel's one battery only, so a panel
-    publishing several publishes none, and says what to change."""
+    publishing several publishes none. Whichever battery forms the island, the panel is
+    refused, naming that battery and saying what to change."""
     config = _two_batteries()
-    first, _ = battery_sections(config)
-    del first["grid_forming"]
+    battery = battery_sections(config)[island]
+    del battery["grid_forming"]
     if grid_forming is not None:
-        first["grid_forming"] = grid_forming
+        battery["grid_forming"] = grid_forming
 
     with pytest.raises(
         ValueError,
         match=(
-            r"2 batteries are enabled, and the panel would publish a MID for bess\[0\]: "
+            rf"2 batteries are enabled, and the panel would publish a MID for bess\[{island}\]: "
             r"the emitter publishes a MID only beside a single battery\. Set grid_forming: "
-            r"false on the batteries, or, where bess\[0\] states no grid_forming, "
+            rf"false on the batteries, or, where bess\[{island}\] states no grid_forming, "
             r"islandable: false in panel_config\.$"
         ),
     ):

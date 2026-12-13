@@ -55,6 +55,7 @@ if TYPE_CHECKING:
         CircuitDefinitionExtended,
         CircuitTemplateExtended,
         EVSEConfigYAML,
+        PanelConfig,
         PVConfigYAML,
         PVInverterYAML,
         SimulationConfig,
@@ -810,6 +811,22 @@ def publishes_mid(profile: SimulationConfig) -> bool:
     return _bess_is_grid_forming(profile)
 
 
+def battery_forms_island(bess: BESSConfigYAML, panel: PanelConfig) -> bool:
+    """Whether the battery *bess*, in the panel *panel*, forms a premises-wiring island.
+
+    Steps 1 to 3 of ``_bess_is_grid_forming``'s resolution order: its own
+    ``grid_forming`` if it states one, else the panel's ``islandable`` if that is
+    stated, else it does.
+    """
+    if "grid_forming" in bess:
+        return bool(bess["grid_forming"])
+
+    if "islandable" in panel:
+        return bool(panel["islandable"])
+
+    return True
+
+
 def _bess_is_grid_forming(profile: SimulationConfig) -> bool:
     """Whether the battery forms a premises-wiring island — which is what a MID means.
 
@@ -859,14 +876,7 @@ def _bess_is_grid_forming(profile: SimulationConfig) -> bool:
     if bess_cfg is None:
         return False
 
-    if "grid_forming" in bess_cfg:
-        return bool(bess_cfg["grid_forming"])
-
-    panel_cfg = profile["panel_config"]
-    if "islandable" in panel_cfg:
-        return bool(panel_cfg["islandable"])
-
-    return True
+    return battery_forms_island(bess_cfg, profile["panel_config"])
 
 
 def _islandable(profile: SimulationConfig) -> bool:
