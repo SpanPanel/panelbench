@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.10.0 — 2026-12-13
+
+Runs on `ebus-panel-sim` 0.12.0, publishes `connection/count` from the config, and emulates a panel with several batteries, configured in YAML.
+
+### Added
+
+- **`count` on a circuit or lugs, and `unit_count` on a battery**, published as `connection/count`: how many units stand behind the connection, such as
+  a battery's packs. A battery's `unit_count` is published by the upstream lugs for a battery placed `UPSTREAM`, and otherwise by its feed circuit. Each
+  is a whole number, 0 or more. The generated templates publish the counts their panels do.
+- **Several batteries**: `bess` may list them in the config's YAML, each with its own `serial_number`. PanelBench publishes a MID only beside a single
+  battery, so with more than one enabled battery a config in which any battery forms an island is refused: set `grid_forming: false` on the batteries,
+  or `islandable: false` in `panel_config`. Several batteries work where none forms an island. The dashboard shows a list without editing it, and the
+  Before/After model is not offered for several batteries.
+
+### Changed
+
+- **Runs on `ebus-panel-sim` 0.12.0**: every circuit and set of lugs declares `connection/count`, valued only where the config sets a count.
+
+### Fixed
+
+- **A clone of a panel that publishes no MID under its battery publishes none either**, where it published one.
+
 ## 2.9.1 — 2026-12-12
 
 ### Changed
