@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.10.2 — 2026-12-19
+
+**No change to how PanelBench works: this release rebuilds the app with pinned build tools.**
+
 ## 2.10.1 — inverters no circuit feeds produce
 
 ### Fixed

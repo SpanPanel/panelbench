@@ -13,7 +13,7 @@ jobs:
     steps:
       - name: Dependabot metadata
         id: metadata
-        uses: dependabot/fetch-metadata@v3.1.0
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
@@ -21,15 +21,17 @@ jobs:
       # (`pyproject.toml` pins it exactly so upgrades stay deliberate). The ruleset
       # requires only `lint` and one approval, so this job's approval would be the
       # only review a bump gets, and the next image build would ship it.
+      #
+      # Major updates of anything else wait for a review too.
       - name: Approve PR
-        if: ${{ !contains(steps.metadata.outputs.dependency-names, 'ebus-panel-sim') }}
+        if: ${{ (steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor') && !contains(steps.metadata.outputs.dependency-names, 'ebus-panel-sim') }}
         run: gh pr review --approve "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Enable auto-merge
-        if: ${{ !contains(steps.metadata.outputs.dependency-names, 'ebus-panel-sim') }}
+        if: ${{ (steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor') && !contains(steps.metadata.outputs.dependency-names, 'ebus-panel-sim') }}
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
