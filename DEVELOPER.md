@@ -10,7 +10,7 @@
 ```bash
 # Clone and enter the repo
 git clone https://github.com/SpanPanel/panelbench.git
-cd simulator
+cd panelbench
 
 # Create venv and install all dependencies (runtime + dev)
 # uv reads pyproject.toml and uv.lock, creates .venv/ automatically
