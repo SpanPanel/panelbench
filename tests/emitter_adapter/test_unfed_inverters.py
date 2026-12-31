@@ -127,7 +127,7 @@ def test_a_listed_inverter_serial_names_its_device() -> None:
 
     ids = [pv.instance_id for pv in _pvs(config)]
 
-    assert ids == [f"{_SERIAL}-7E1A-01", f"{_SERIAL}-7E1A-02"]
+    assert ids == [f"{_SERIAL}-7e1a-01", f"{_SERIAL}-7e1a-02"]
 
 
 def test_a_listed_inverter_beside_a_pv_circuit_is_numbered_after_it() -> None:

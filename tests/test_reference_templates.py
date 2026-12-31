@@ -21,7 +21,7 @@ from ebus_panel_sim import load_reference_capture, reference_capture_names
 from panelbench import __main__ as panelbench_main
 from panelbench.config_defaults import normalize_config
 from panelbench.dashboard.config_store import ConfigStore
-from panelbench.emitter_adapter.instance_ids import lugs_device_ids
+from panelbench.emitter_adapter.instance_ids import lugs_device_ids, published_serial
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.reference_templates import (
     FIRST_TEMPLATE,
@@ -84,7 +84,7 @@ def test_a_retired_capture_is_written_as_no_template(tmp_path: Path) -> None:
         written = yaml.safe_load((tmp_path / filename).read_text(encoding="utf-8"))
         # A panel keeps its serial through the upgrade, so the template keeps the
         # serial it had while it ran the earlier capture.
-        assert written["panel_config"]["serial_number"] == f"sim-{retired}", retired
+        assert written["panel_config"]["serial_number"] == published_serial(retired), retired
 
 
 @pytest.mark.parametrize("name", template_capture_names())

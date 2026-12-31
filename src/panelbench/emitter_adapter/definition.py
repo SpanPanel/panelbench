@@ -22,7 +22,7 @@ from ebus_panel_sim import (
 )
 
 from panelbench.batteries import enabled_batteries
-from panelbench.emitter_adapter.instance_ids import bess_device_id
+from panelbench.emitter_adapter.instance_ids import bess_device_id, panel_device_id
 from panelbench.emitter_adapter.spec_generator import build_manifest
 from panelbench.hardware import panel_variant
 
@@ -63,7 +63,7 @@ def construct_emitter(
 
 def bess_configs(config: SimulationConfig) -> tuple[BESSConfig, ...]:
     """The emitter's native battery for each battery *config* enables, in config order."""
-    serial = config["panel_config"]["serial_number"]
+    serial = panel_device_id(config)
     return tuple(_native_battery(serial, section) for section in enabled_batteries(config))
 
 

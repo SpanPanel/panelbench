@@ -32,6 +32,7 @@ from panelbench.const import (
 )
 from panelbench.dashboard import DashboardContext, create_dashboard_app
 from panelbench.discovery import PanelAdvertiser, PanelBrowser
+from panelbench.emitter_adapter.instance_ids import published_serial
 from panelbench.emitter_adapter.runtime import BrokerConnection
 from panelbench.panel import PanelInstance
 from panelbench.panel_ports import PanelPorts
@@ -90,7 +91,7 @@ def _discover_configs(config_dir: Path, config_filter: str | None = None) -> dic
 
 
 def _config_serials(config_dir: Path) -> set[str] | None:
-    """The serial every config in *config_dir* names, or None if one cannot be read.
+    """The serial every config in *config_dir* runs under, or None if one cannot be read.
 
     Every config, not only those this instance runs: another instance sharing the
     folder runs the rest. None rather than a partial set, so a config that fails to
@@ -109,7 +110,7 @@ def _config_serials(config_dir: Path) -> set[str] | None:
             if not isinstance(serial, str) or not serial:
                 _LOGGER.info("Keeping every panel's ports: %s names no serial", path.name)
                 return None
-            serials.add(serial)
+            serials.add(published_serial(serial))
     return serials
 
 

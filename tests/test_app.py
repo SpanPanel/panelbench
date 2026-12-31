@@ -210,7 +210,7 @@ class TestReloadContinuesOnPerPathFailure:
             result = await app.reload()
 
         # Good panel started; bad one recorded as an error.
-        assert "SIM-GOOD" in result["started"]
+        assert "sim-good" in result["started"]
         assert result["errors"], "expected at least one error entry"
         assert any("bad.yaml" in msg for msg in result["errors"])
 
@@ -275,7 +275,7 @@ class TestPanelKeepsItsPorts:
     ) -> None:
         # Not the base port, which a panel never seen would get.
         (tmp_path / PORTS_FILENAME).write_text(
-            json.dumps({"http_ports": {"SIM-FW-0001": {"base": 8081, "port": 8123}}}),
+            json.dumps({"http_ports": {"sim-fw-0001": {"base": 8081, "port": 8123}}}),
             encoding="utf-8",
         )
 
@@ -440,11 +440,11 @@ class TestDuplicateSerial:
 
         try:
             # Which one wins is the scan's order; that exactly one does is the point.
-            assert result["started"] == ["SIM-DUP"]
+            assert result["started"] == ["sim-dup"]
             [(refused, error)] = app._get_panel_start_errors().items()
             [running] = app._panels
             assert {refused, running.name} == {first.name, second.name}
-            assert "SIM-DUP" in error and running.name in error
+            assert "sim-dup" in error and running.name in error
             assert start_clone.call_count == 1, "the duplicate connected before it was refused"
         finally:
             for panel in list(app._panels.values()):

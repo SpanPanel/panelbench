@@ -30,6 +30,7 @@ from panelbench.bess_link import BESS_LINKS, is_bess_link
 from panelbench.circuit import SimulatedCircuit
 from panelbench.clock import SimulationClock
 from panelbench.config_defaults import normalize_config
+from panelbench.emitter_adapter.instance_ids import published_serial
 from panelbench.emitter_adapter.spec_generator import unfed_inverter_ratings
 from panelbench.exceptions import SimulationConfigurationError
 from panelbench.inverter import template_is_hybrid
@@ -693,11 +694,11 @@ class DynamicSimulationEngine:
             self._config["panel_config"]["serial_number"] = self._serial_number_override
 
         # Ensure every simulated panel has the sim- prefix so the HA
-        # integration can distinguish simulators from real hardware.
+        # integration can distinguish simulators from real hardware, and a serial
+        # Homie allows as its device id.
         if self._config:
-            serial = self._config["panel_config"]["serial_number"]
-            if not serial.lower().startswith("sim-"):
-                self._config["panel_config"]["serial_number"] = f"sim-{serial}"
+            panel = self._config["panel_config"]
+            panel["serial_number"] = published_serial(panel["serial_number"])
 
     def _load_yaml_config(self, config_path: Path) -> SimulationConfig:
         """Load YAML configuration file synchronously."""
@@ -860,9 +861,10 @@ class DynamicSimulationEngine:
 
     def override_serial_number(self, serial: str) -> None:
         """Replace the serial number at runtime (e.g. to resolve duplicates)."""
-        self._serial_number_override = serial
+        published = published_serial(serial)
+        self._serial_number_override = published
         if self._config:
-            self._config["panel_config"]["serial_number"] = serial
+            self._config["panel_config"]["serial_number"] = published
 
     @property
     def total_tabs(self) -> int:
