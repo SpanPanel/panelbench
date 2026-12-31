@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.11.0 — device IDs that Homie 5 allows
 
 ### Changed
 
