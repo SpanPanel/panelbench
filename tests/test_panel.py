@@ -73,7 +73,7 @@ class TestPanelInstance:
     async def test_start_and_stop(self, simple_config_with_broker: Path) -> None:
         panel = PanelInstance(simple_config_with_broker)
         serial = await panel.start()
-        assert serial == "SIM-PANEL-A"
+        assert serial == "sim-panel-a"
         assert panel.is_running
         assert panel.runtime is not None
         await panel.stop()
@@ -85,7 +85,7 @@ class TestPanelInstance:
         await panel.start()
         assert panel.is_running
         serial = await panel.reload()
-        assert serial == "SIM-PANEL-A"
+        assert serial == "sim-panel-a"
         assert panel.is_running
         await panel.stop()
 

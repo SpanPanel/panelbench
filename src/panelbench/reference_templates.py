@@ -35,6 +35,7 @@ from ebus_panel_sim import EmitterError, load_reference_capture, reference_captu
 
 from panelbench.definition_import import config_from_definition
 from panelbench.device_numbers import hex_of, is_remote_ct, number_of
+from panelbench.emitter_adapter.instance_ids import published_serial
 from panelbench.validation import validate_yaml_config
 
 if TYPE_CHECKING:
@@ -140,7 +141,7 @@ def reference_template(name: str) -> dict[str, object]:
     panel = config["panel_config"]
     if not isinstance(panel, dict):
         raise ValueError(f"reference capture {name!r} imported with no panel_config")
-    panel["serial_number"] = f"sim-{_SUCCEEDS.get(name, name)}"
+    panel["serial_number"] = published_serial(_SUCCEEDS.get(name, name))
     _take_device_numbers(name, config, panel, capture.tree)
     validate_yaml_config(config)
     return config

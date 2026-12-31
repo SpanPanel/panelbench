@@ -47,6 +47,7 @@ from panelbench.dashboard.presets import (
 )
 from panelbench.definition_export import definition_for_config_file, definition_text
 from panelbench.definition_import import config_from_definition_text, is_definition_text
+from panelbench.emitter_adapter.instance_ids import published_serial
 from panelbench.emitter_adapter.spec_generator import normalise_relay_behavior
 from panelbench.ha_api.opower import (
     async_discover_opower,
@@ -2081,7 +2082,7 @@ async def _purge_recorder_for_config(
 
     try:
         raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        serial: str = raw["panel_config"]["serial_number"]
+        serial = published_serial(raw["panel_config"]["serial_number"])
     except Exception:
         _LOGGER.debug("Could not read serial from %s — skipping recorder purge", config_path)
         return RecorderPurgeResult("no_serial", 0)

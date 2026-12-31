@@ -3348,7 +3348,7 @@
   },
   "sim-32t-tandems-001": {
     "children": [
-      "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001",
+      "sim-32t-tandems-001-sim-bess-32t-tandems-001",
       "935b2aba072555fc90dc6eb99e9aac78",
       "3c407963718551c4bced6fe05b0e8f6a",
       "46ceb38c55135bea810540fab49f9eac",
@@ -3646,13 +3646,13 @@
     "type": "energy.ebus.device.distribution-enclosure",
     "version": 1795049360251
   },
-  "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001": {
+  "sim-32t-tandems-001-sim-bess-32t-tandems-001": {
     "children": [
-      "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001-mid"
+      "sim-32t-tandems-001-sim-bess-32t-tandems-001-mid"
     ],
     "extensions": [],
     "homie": "5.0",
-    "name": "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001",
+    "name": "sim-32t-tandems-001-sim-bess-32t-tandems-001",
     "nodes": {
       "info": {
         "name": "info",
@@ -3729,11 +3729,11 @@
     "type": "energy.ebus.device.bess",
     "version": 1795049360251
   },
-  "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001-mid": {
+  "sim-32t-tandems-001-sim-bess-32t-tandems-001-mid": {
     "children": [],
     "extensions": [],
     "homie": "5.0",
-    "name": "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001-mid",
+    "name": "sim-32t-tandems-001-sim-bess-32t-tandems-001-mid",
     "nodes": {
       "grid": {
         "name": "grid",
@@ -3782,7 +3782,7 @@
         "type": "energy.ebus.capability.info"
       }
     },
-    "parent": "sim-32t-tandems-001-SIM-BESS-32T-TANDEMS-001",
+    "parent": "sim-32t-tandems-001-sim-bess-32t-tandems-001",
     "root": "sim-32t-tandems-001",
     "type": "energy.ebus.device.mid",
     "version": 1795049360251

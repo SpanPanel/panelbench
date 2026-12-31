@@ -29,6 +29,7 @@ from panelbench.emitter_adapter.instance_ids import (
     lugs_device_ids,
     mid_device_id,
     outside_meter_device_id,
+    panel_device_id,
     pv_device_id,
     pv_inverter_device_id,
 )
@@ -173,7 +174,7 @@ def build_manifest(profile: SimulationConfig) -> DeviceManifest:
 
 def _panel_instance(profile: SimulationConfig) -> DeviceInstance:
     panel_cfg = profile["panel_config"]
-    panel_id = panel_cfg["serial_number"]
+    panel_id = panel_device_id(profile)
     panel_size = int(panel_cfg.get("total_tabs", DEFAULT_PANEL_SIZE))
     return DeviceInstance(
         entity_class="panel",
@@ -423,7 +424,7 @@ def _bess_instance(profile: SimulationConfig, bess_cfg: BESSConfigYAML) -> Devic
     if "initial_soe_kwh" in bess_cfg:
         bess_meta["initial-soe-kwh"] = str(bess_cfg["initial_soe_kwh"])
     bess_meta.update(commissioning.unvalued_metadata(bess_cfg.get("unvalued")))
-    instance_id = bess_device_id(profile["panel_config"]["serial_number"], bess_cfg)
+    instance_id = bess_device_id(panel_device_id(profile), bess_cfg)
     return DeviceInstance(
         entity_class="bess",
         instance_id=instance_id,
@@ -487,7 +488,7 @@ def _mid_instance(profile: SimulationConfig) -> DeviceInstance | None:
     if mid_hardware is not None:
         metadata["hardware-version"] = str(mid_hardware)
     metadata.update(commissioning.unvalued_metadata(bess_cfg.get("mid_unvalued")))
-    instance_id = mid_device_id(profile["panel_config"]["serial_number"], bess_cfg)
+    instance_id = mid_device_id(panel_device_id(profile), bess_cfg)
     return DeviceInstance(
         entity_class="mid",
         instance_id=instance_id,
@@ -534,7 +535,7 @@ def _pv_instance(profile: SimulationConfig) -> DeviceInstance | None:
         if circuit is not None
         else _first_producer_template(profile)
     )
-    instance_id = pv_device_id(profile["panel_config"]["serial_number"], pv_cfg)
+    instance_id = pv_device_id(panel_device_id(profile), pv_cfg)
     return DeviceInstance(
         entity_class="pv",
         instance_id=instance_id,
@@ -687,7 +688,7 @@ def _fed_pv_instances(
     profile: SimulationConfig, circuits: list[CircuitDefinitionExtended]
 ) -> list[DeviceInstance]:
     """One PV device per PV circuit, each fed by its own circuit."""
-    panel_id = profile["panel_config"]["serial_number"]
+    panel_id = panel_device_id(profile)
     pv_cfg = profile.get("pv") or {}
     section_circuit = pv_section_circuit(profile)
     instances: list[DeviceInstance] = []
@@ -730,7 +731,7 @@ def _unfed_pv_instances(profile: SimulationConfig, *, numbered_after: int) -> li
     if unfed_inverters(profile) != "inverters":
         return []
     pv_cfg = profile.get("pv") or {}
-    panel_id = profile["panel_config"]["serial_number"]
+    panel_id = panel_device_id(profile)
     inverter_template: Mapping[str, object] = _first_producer_template(profile) or {}
     instances: list[DeviceInstance] = []
     for number, inverter in enumerate(pv_cfg.get("inverters") or [], start=numbered_after + 1):
@@ -761,7 +762,7 @@ def _unfed_pv_instances(profile: SimulationConfig, *, numbered_after: int) -> li
 
 def _evse_instances(profile: SimulationConfig) -> list[DeviceInstance]:
     evse_cfg = profile.get("evse") or {}
-    panel_id = profile["panel_config"]["serial_number"]
+    panel_id = panel_device_id(profile)
     feed_circuits = circuits_for_device_type(profile, "evse")
     explicit_feed = str(evse_cfg["feed"]) if "feed" in evse_cfg else None
     if explicit_feed:

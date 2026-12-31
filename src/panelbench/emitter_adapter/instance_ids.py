@@ -47,6 +47,8 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Final
 
+from ebus_sdk import sanitize_homie_id
+
 from panelbench.firmware import SPAN_RELEASE_202645, panel_firmware_version, predates
 from panelbench.hardware import panel_variant
 
@@ -107,7 +109,7 @@ def circuit_device_id(config: Mapping[str, object], circuit: Mapping[str, object
     """
     number = _number(circuit)
     if number is None or not _names_by_number(config):
-        return stable_circuit_uuid(_serial(config), str(circuit["id"]))
+        return stable_circuit_uuid(panel_device_id(config), str(circuit["id"]))
     return _numbered_id(config, _CIRCUIT_TRAIT, number)
 
 
@@ -117,7 +119,7 @@ def outside_meter_device_id(config: Mapping[str, object], meter: Mapping[str, ob
     ``circuit_device_id`` names a circuit, and hashed from its ``id`` otherwise."""
     number = _number(meter)
     if number is None or not _names_by_number(config):
-        return stable_circuit_uuid(_serial(config), str(meter["id"]))
+        return stable_circuit_uuid(panel_device_id(config), str(meter["id"]))
     return _numbered_id(config, _REMOTE_CT_TRAIT, number)
 
 
@@ -130,7 +132,7 @@ def lugs_device_ids(config: Mapping[str, object]) -> tuple[str, str]:
     panel's downstream lugs, every one of them having no feedthrough, so
     ``-1-21-1`` is a guess.
     """
-    serial = _serial(config)
+    serial = panel_device_id(config)
     if _names_by_number(config) and not predates(
         panel_firmware_version(config), SPAN_RELEASE_202645
     ):
@@ -150,7 +152,7 @@ def device_id_hex(config: Mapping[str, object]) -> str:
     recorded = panel.get("device_id_hex") if isinstance(panel, dict) else None
     if isinstance(recorded, str):
         return recorded
-    return hashlib.sha256(_serial(config).encode()).hexdigest()[:16]
+    return hashlib.sha256(panel_device_id(config).encode()).hexdigest()[:16]
 
 
 def _names_by_number(config: Mapping[str, object]) -> bool:
@@ -168,7 +170,7 @@ def _names_by_number(config: Mapping[str, object]) -> bool:
 def _numbered_id(config: Mapping[str, object], trait: int, number: int) -> str:
     if predates(panel_firmware_version(config), SPAN_RELEASE_202645):
         return f"{_BEFORE_202645[trait]}-{number}"
-    return f"{_serial(config)}-{device_id_hex(config)}-1-{trait}-{number}"
+    return f"{panel_device_id(config)}-{device_id_hex(config)}-1-{trait}-{number}"
 
 
 def _number(entry: Mapping[str, object]) -> int | None:
@@ -183,12 +185,22 @@ def _entries(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _serial(config: Mapping[str, object]) -> str:
-    """The serial the panel publishes as its root id."""
+def published_serial(serial: str) -> str:
+    """The serial a panel whose config names *serial* runs under and publishes.
+
+    A panel's serial is its root device id, so it is a Homie topic id itself. The
+    ``sim-`` prefix lets the integration tell a simulated panel from a real one.
+    """
+    published = sanitize_homie_id(serial)
+    return published if published.startswith("sim-") else f"sim-{published}"
+
+
+def panel_device_id(config: Mapping[str, object]) -> str:
+    """The panel's root device id, which is also the serial it publishes."""
     panel = config.get("panel_config")
     if not isinstance(panel, dict):
         raise ValueError("a panel's devices are named under its panel_config.serial_number")
-    return str(panel["serial_number"])
+    return sanitize_homie_id(str(panel["serial_number"]))
 
 
 def bess_device_id(panel_id: str, bess: Mapping[str, object] | None) -> str:
@@ -237,10 +249,11 @@ def pv_inverter_device_id(panel_id: str, identifier: str | None, feed_circuit_id
 
 def evse_device_id(panel_id: str, evse: Mapping[str, object] | None, idx: int) -> str:
     """`<panel>-<identifier>` for the `idx`-th EVSE (1-based)."""
-    explicit = _config_str(evse, "instance_id")
-    if explicit is not None:
+    explicit = sanitize_homie_id(_config_str(evse, "instance_id"))
+    if explicit:
         return f"{panel_id}-{explicit}" if idx == 1 else f"{panel_id}-{explicit}-{idx}"
-    return f"{panel_id}-{evse_serial_number(evse, panel_id, idx)}"
+    serial = sanitize_homie_id(evse_serial_number(evse, panel_id, idx))
+    return f"{panel_id}-{serial or f'evse-{idx}'}"
 
 
 def evse_serial_number(evse: Mapping[str, object] | None, panel_id: str, idx: int) -> str:
@@ -296,7 +309,11 @@ def evse_circuit_serial(circuit: Mapping[str, object] | None) -> str | None:
 
 
 def _der_identifier(cfg: Mapping[str, object] | None, default: str) -> str:
-    """The DER's own identifier: its serial when known, else an explicit pin.
+    """The DER's own identifier: its serial when known, else an explicit pin, as an id.
+
+    Homie 5 allows only ``a``-``z``, ``0``-``9`` and ``-`` in an id, and a serial may
+    hold others, so the id takes the SDK's form of it. The device's
+    ``info/serial-number`` keeps the serial as it is written.
 
     Serial first, because that is what the spec's own example uses and what real
     firmware has to hand. `instance_id` remains honoured for a config that
@@ -305,8 +322,8 @@ def _der_identifier(cfg: Mapping[str, object] | None, default: str) -> str:
     shape being made faithful.
     """
     for key in ("serial_number", "instance_id"):
-        value = _config_str(cfg, key)
-        if value is not None:
+        value = sanitize_homie_id(_config_str(cfg, key))
+        if value:
             return value
     return default
 

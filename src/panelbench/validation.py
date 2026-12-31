@@ -15,6 +15,7 @@ from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from ebus_panel_sim import EmitterError, SetterRegistry
+from ebus_sdk import sanitize_homie_id
 
 from panelbench.batteries import named_batteries
 from panelbench.breakers import breaker_misfit, crowded_spaces, crowding
@@ -22,7 +23,7 @@ from panelbench.circuit import effective_settings
 from panelbench.config_defaults import normalize_config
 from panelbench.config_types import PVInverterYAML
 from panelbench.const import SHED_PRIORITIES
-from panelbench.emitter_adapter.instance_ids import bess_device_id
+from panelbench.emitter_adapter.instance_ids import bess_device_id, panel_device_id
 from panelbench.emitter_adapter.spec_generator import (
     Connection,
     battery_connection,
@@ -116,6 +117,11 @@ def validate_panel_config(panel_config: Any) -> None:
     if not isinstance(serial, str) or not serial:
         raise ValueError(
             f"panel_config.serial_number must be the panel's serial, a string, not {serial!r}"
+        )
+    if not sanitize_homie_id(serial):
+        raise ValueError(
+            f"panel_config.serial_number is {serial!r}; it needs a letter or digit, since it "
+            "names the panel's device"
         )
     # The time-zone lookup refuses a place off the globe, as a swapped pair often is.
     for key, bound in (("latitude", 90), ("longitude", 180)):
@@ -582,9 +588,12 @@ def validate_unfed_inverters(config_data: Mapping[str, object]) -> None:
     else:
         for key in ("serial_number", "instance_id"):
             own = pv_cfg.get(key)
-            if own is not None and str(own) in identifiers:
+            if own is None:
+                continue
+            device_name = sanitize_homie_id(str(own))
+            if device_name in identifiers:
                 raise ValueError(
-                    f"pv.inverters[{identifiers[str(own)]}] has the identifier {str(own)!r}, "
+                    f"pv.inverters[{identifiers[device_name]}] has the identifier {str(own)!r}, "
                     "which the inverter a PV circuit feeds already has"
                 )
     firmware = panel_firmware_version(config_data)
@@ -641,12 +650,13 @@ def _validate_unfed_inverter(index: int, inverter: object, identifiers: dict[str
         identifier = inverter.get(key)
         if identifier is None:
             continue
-        if str(identifier) in identifiers:
+        device_name = sanitize_homie_id(str(identifier))
+        if device_name in identifiers:
             raise ValueError(
                 f"{prefix} has the identifier {str(identifier)!r}, which "
-                f"pv.inverters[{identifiers[str(identifier)]}] already has"
+                f"pv.inverters[{identifiers[device_name]}] already has"
             )
-        identifiers[str(identifier)] = index
+        identifiers[device_name] = index
 
 
 def validate_ratings(config_data: Mapping[str, object]) -> None:
@@ -965,9 +975,7 @@ def validate_battery_ids(config_data: Mapping[str, object]) -> None:
     battery the panel does not publish takes no id. *config_data*'s panel_config has
     already passed validation.
     """
-    panel = config_data.get("panel_config")
-    assert isinstance(panel, dict)
-    serial = str(panel["serial_number"])
+    serial = panel_device_id(config_data)
     batteries = [
         (where, bess) for where, bess in named_batteries(config_data) if bess.get("enabled")
     ]

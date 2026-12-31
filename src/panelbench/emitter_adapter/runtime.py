@@ -45,6 +45,7 @@ from panelbench.emitter_adapter.definition import (
 from panelbench.emitter_adapter.instance_ids import (
     circuit_device_id,
     evse_device_id,
+    panel_device_id,
 )
 from panelbench.emitter_adapter.spec_generator import circuits_for_device_type
 from panelbench.emitter_adapter.transport import LoopBoundTransport
@@ -374,7 +375,7 @@ def _evse_tick_inputs(
         raw_feed = evse_cfg.get("feed")
         explicit_feed = str(raw_feed) if raw_feed else None
 
-    panel_id = config["panel_config"]["serial_number"]
+    panel_id = panel_device_id(config)
     feeds = [explicit_feed] if explicit_feed else _feeds_for_device_type(config, "evse")
     return {
         evse_device_id(panel_id, evse_cfg, idx): circuit_powers.get(feed, 0.0)

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Device IDs use only lowercase letters, digits and hyphens**, as Homie 5 requires: a panel, battery, MID, inverter or charger whose configured serial or
+  `instance_id` holds capitals, underscores or other characters publishes a new device ID, and Home Assistant adds it as a new device.
+- **The `ref_MAIN_32`, `ref_MAIN_32_CASCADE` and `ref_MAIN_32_UPSTREAM_PV` templates have new panel serials**, with a hyphen where the underscore was, such as
+  `sim-main32-r202639`, so Home Assistant adds each as a new panel.
+- **A panel's serial is published in the form its device ID takes**, so `SPAN-SIM-001` is published as `sim-span-sim-001`, while a battery's, inverter's or
+  charger's serial number is published as it is written.
+
 ## 2.10.2 — 2026-12-19
 
 **No change to how PanelBench works: this release rebuilds the app with pinned build tools.**

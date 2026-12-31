@@ -33,6 +33,7 @@ from ebus_sdk import DiscoveredDevice
 from panelbench.breakers import breaker_misfit
 from panelbench.device_numbers import hex_of, number_of
 from panelbench.emitter_adapter import commissioning
+from panelbench.emitter_adapter.instance_ids import published_serial
 from panelbench.hardware import publishes_shared_breakers, relay_locks_priority, variant_for
 from panelbench.panel_models import model_positions, panel_spaces, reported_model
 from panelbench.validation import validate_yaml_config
@@ -123,12 +124,9 @@ _BESS_IDENTITY: Final = (
 def make_clone_serial(original_serial: str) -> str:
     """Derive the clone serial from an original panel serial.
 
-    Ensures the ``sim-`` prefix and appends ``-clone``.
+    The serial it publishes under (``published_serial``), with ``-clone`` appended.
     """
-    base = original_serial
-    if not base.lower().startswith("sim-"):
-        base = f"sim-{base}"
-    return f"{base}-clone"
+    return f"{published_serial(original_serial)}-clone"
 
 
 _NIGHT_CHARGING_HOURS: dict[int, float] = {
